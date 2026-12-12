@@ -1,0 +1,10 @@
+# For scripts/prepare_m5.py and the unit tests on your laptop.
+# (Airflow itself runs in Docker and has its own requirements.)
+pandas>=2.2
+pyarrow>=16
+google-cloud-storage>=2.18
+google-cloud-bigquery>=3.25
+pytest>=8
+# Local PySpark for the Spark unit tests (needs Java 17 or newer).
+# Same Spark major version as Dataproc runtime 3.0.
+pyspark==4.0.*

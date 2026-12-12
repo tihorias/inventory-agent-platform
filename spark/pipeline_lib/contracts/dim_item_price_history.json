@@ -1,0 +1,39 @@
+[
+  {
+    "name": "store_id",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "item_id",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "sell_price",
+    "type": "FLOAT",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "valid_from",
+    "type": "DATE",
+    "mode": "REQUIRED",
+    "description": "First day this price applied (start of its fiscal week)"
+  },
+  {
+    "name": "valid_to",
+    "type": "DATE",
+    "mode": "NULLABLE",
+    "description": "Last day this price applied; NULL = still current"
+  },
+  {
+    "name": "is_current",
+    "type": "BOOLEAN",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "first_week",
+    "type": "INTEGER",
+    "mode": "REQUIRED"
+  }
+]

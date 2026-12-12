@@ -1,0 +1,30 @@
+# Secrets - never commit
+.env
+keys/*
+!keys/.gitkeep
+*.json.key
+
+# Data (the M5 CSVs are large and Kaggle-licensed)
+data/*
+!data/.gitkeep
+
+# Terraform
+infra/terraform/.terraform/
+infra/terraform/*.tfstate
+infra/terraform/*.tfstate.*
+infra/terraform/terraform.tfvars
+infra/terraform/.terraform.lock.hcl
+
+# Spark (local test runs)
+spark-warehouse/
+metastore_db/
+derby.log
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Airflow
+logs/

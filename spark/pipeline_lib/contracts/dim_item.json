@@ -1,0 +1,28 @@
+[
+  {
+    "name": "item_id",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "dept_id",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "cat_id",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "current_avg_price",
+    "type": "FLOAT",
+    "mode": "NULLABLE",
+    "description": "Average current price across stores (from SCD2 history)"
+  },
+  {
+    "name": "stores_with_price",
+    "type": "INTEGER",
+    "mode": "REQUIRED"
+  }
+]

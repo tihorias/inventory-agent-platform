@@ -1,0 +1,44 @@
+[
+  {
+    "name": "m5_date",
+    "type": "DATE",
+    "mode": "REQUIRED",
+    "description": "Business date checked. Partition column."
+  },
+  {
+    "name": "airflow_run_date",
+    "type": "DATE",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "check_name",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "table_name",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "status",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "PASS or FAIL"
+  },
+  {
+    "name": "failed_rows",
+    "type": "INTEGER",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "details",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "checked_at",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED"
+  }
+]

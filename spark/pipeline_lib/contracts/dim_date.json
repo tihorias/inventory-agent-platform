@@ -1,0 +1,58 @@
+[
+  {
+    "name": "date_key",
+    "type": "DATE",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "wm_yr_wk",
+    "type": "INTEGER",
+    "mode": "REQUIRED",
+    "description": "Walmart fiscal week"
+  },
+  {
+    "name": "weekday",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "wday",
+    "type": "INTEGER",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "month",
+    "type": "INTEGER",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "year",
+    "type": "INTEGER",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "is_weekend",
+    "type": "BOOLEAN",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "event_name",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "event_type",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "is_event_day",
+    "type": "BOOLEAN",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "is_snap_day",
+    "type": "BOOLEAN",
+    "mode": "NULLABLE"
+  }
+]

@@ -1,0 +1,4 @@
+# Folders the DAG processor should NOT scan for DAGs.
+# common/ holds shared helper code, not DAGs; skipping it keeps parsing fast.
+common/
+__pycache__/

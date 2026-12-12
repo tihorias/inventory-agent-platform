@@ -1,0 +1,22 @@
+[
+  {
+    "name": "store_id",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "state_id",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "first_sale_date",
+    "type": "DATE",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "last_sale_date",
+    "type": "DATE",
+    "mode": "NULLABLE"
+  }
+]

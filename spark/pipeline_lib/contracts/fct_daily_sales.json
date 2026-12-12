@@ -1,0 +1,73 @@
+[
+  {
+    "name": "sale_date",
+    "type": "DATE",
+    "mode": "REQUIRED",
+    "description": "Business date (M5 calendar). Partition column."
+  },
+  {
+    "name": "store_id",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "item_id",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "dept_id",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "units",
+    "type": "INTEGER",
+    "mode": "REQUIRED",
+    "description": "Units sold that day"
+  },
+  {
+    "name": "sell_price",
+    "type": "FLOAT",
+    "mode": "NULLABLE",
+    "description": "Weekly price that applied on sale_date"
+  },
+  {
+    "name": "revenue",
+    "type": "FLOAT",
+    "mode": "NULLABLE",
+    "description": "units x sell_price, rounded to cents"
+  },
+  {
+    "name": "is_event_day",
+    "type": "BOOLEAN",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "is_snap_day",
+    "type": "BOOLEAN",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "temp_max_c",
+    "type": "FLOAT",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "precipitation_mm",
+    "type": "FLOAT",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "is_hot_day",
+    "type": "BOOLEAN",
+    "mode": "REQUIRED",
+    "description": "temp_max_c >= 30"
+  },
+  {
+    "name": "_loaded_at",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED",
+    "description": "When the Spark job built this row"
+  }
+]

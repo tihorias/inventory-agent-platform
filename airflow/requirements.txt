@@ -1,0 +1,7 @@
+# Extra Python packages for Airflow tasks. Versions come from Airflow's
+# constraints file (see Dockerfile), so no pins here.
+apache-airflow-providers-google   # BigQuery, GCS, Pub/Sub, Dataproc operators and clients
+pandas                            # reading the daily parquet files
+pyarrow                           # parquet + BigQuery dataframe loads
+requests                          # Open-Meteo weather API
+pytest                            # DAG integrity tests run inside the image

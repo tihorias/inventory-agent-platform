@@ -1,0 +1,127 @@
+# -----------------------------------------------------------------------------
+# Local Airflow 3 stack (LocalExecutor + Postgres).
+#
+# Airflow 3 splits the old "webserver" into separate processes:
+#   airflow-apiserver  : UI + REST API + the Execution API tasks report to
+#   airflow-scheduler  : decides what runs when, and (LocalExecutor) runs tasks
+#   airflow-dag-processor : parses DAG files (isolated from the scheduler)
+#   airflow-triggerer  : runs deferrable/async waits efficiently
+#   postgres           : Airflow's metadata database (run history, XComs)
+#
+# Usage:  docker compose up -d --build      UI: http://localhost:8080
+# -----------------------------------------------------------------------------
+
+x-airflow-common: &airflow-common
+  build: ./airflow
+  image: inventory-platform-airflow:latest
+  env_file: .env
+  environment: &airflow-common-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres/airflow
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    # New DAGs start paused so nothing runs before you're ready.
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+    # Airflow 3: task processes talk to the API server's Execution API
+    # instead of directly to the database (more secure, more scalable).
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: "http://airflow-apiserver:8080/execution/"
+    # Shared secret used to sign tokens between components. Must be the same
+    # for every Airflow container. Set it in .env (see .env.example).
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET}
+    # LOCAL DEV ONLY: the simple auth manager with everyone as admin means no
+    # login screen on localhost. The VM deployment (Day 4) turns this off.
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"
+    # Google client libraries and the Dataproc operator read this key file.
+    GOOGLE_APPLICATION_CREDENTIALS: /opt/airflow/keys/airflow-sa.json
+    # Airflow connection "google_cloud_default", defined by environment
+    # variable. With no key path in it, it falls back to the credentials above.
+    AIRFLOW_CONN_GOOGLE_CLOUD_DEFAULT: '{"conn_type": "google_cloud_platform"}'
+  volumes:
+    - ./airflow/dags:/opt/airflow/dags
+    - ./spark:/opt/airflow/spark
+    - ./tests:/opt/airflow/tests
+    - ./keys:/opt/airflow/keys:ro
+    - airflow-logs:/opt/airflow/logs
+  # Run as your host user id so any files written into the mounted folders
+  # are owned by you, not root. Set AIRFLOW_UID in .env (`id -u`).
+  user: "${AIRFLOW_UID:-50000}:0"
+  depends_on: &airflow-common-depends-on
+    postgres:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - postgres-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 10s
+      retries: 5
+      start_period: 5s
+    restart: always
+
+  # One-shot container: creates/upgrades the metadata DB schema, then exits.
+  airflow-init:
+    <<: *airflow-common
+    command: db migrate
+    restart: "no"
+
+  airflow-apiserver:
+    <<: *airflow-common
+    command: api-server
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/api/v2/version"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    restart: always
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-scheduler:
+    <<: *airflow-common
+    command: scheduler
+    restart: always
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-dag-processor:
+    <<: *airflow-common
+    command: dag-processor
+    restart: always
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-triggerer:
+    <<: *airflow-common
+    command: triggerer
+    restart: always
+    depends_on:
+      <<: *airflow-common-depends-on
+      airflow-init:
+        condition: service_completed_successfully
+
+  # Helper for one-off commands (tests, backfills). Not started by
+  # `up`; use: docker compose run --rm airflow-cli <command>
+  airflow-cli:
+    <<: *airflow-common
+    profiles: ["cli"]
+    entrypoint: ["/bin/bash", "-c"]
+    command: ["airflow version"]
+
+volumes:
+  postgres-db:
+  airflow-logs:
