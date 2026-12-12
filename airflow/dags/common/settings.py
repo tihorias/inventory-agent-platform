@@ -60,6 +60,10 @@ SPARK_PROPERTIES = {
     "spark.executor.instances": "2",
     "spark.dynamicAllocation.maxExecutors": "2",
     "spark.sql.session.timeZone": "UTC",
+    # Serverless defaults to 1000 shuffle partitions -> 1000 tiny tasks/files
+    # for ~2k rows a day. 8 matches our 2 executors and keeps jobs fast.
+    "spark.sql.shuffle.partitions": "8",
+    "spark.sql.adaptive.enabled": "true",
 }
 
 # --- Weather -----------------------------------------------------------------

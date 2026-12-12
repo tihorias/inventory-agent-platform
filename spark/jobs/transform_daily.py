@@ -60,6 +60,7 @@ def main() -> None:
     # Write timestamps in the standard parquet type BigQuery reads natively.
     spark.conf.set("spark.sql.parquet.outputTimestampType", "TIMESTAMP_MICROS")
     spark.conf.set("spark.sql.session.timeZone", "UTC")
+    spark.conf.set("spark.sql.shuffle.partitions", "8")
 
     log.info("Transforming M5 date %s (Airflow run %s, env %s)", run_date, args.airflow_run_date, args.env)
 
@@ -83,11 +84,11 @@ def main() -> None:
     prices = t.clean_prices(bronze_prices).cache()
 
     # partitionBy + dynamic overwrite: replaces only sale_date=<run_date>/.
-    sales_day.write.mode("overwrite").partitionBy("sale_date").parquet(f"{lake}/silver/sales")
-    weather_day.write.mode("overwrite").partitionBy("weather_date").parquet(f"{lake}/silver/weather")
+    sales_day.coalesce(1).write.mode("overwrite").partitionBy("sale_date").parquet(f"{lake}/silver/sales")
+    weather_day.coalesce(1).write.mode("overwrite").partitionBy("weather_date").parquet(f"{lake}/silver/weather")
     # Reference data is small and static: replace it whole.
-    calendar.write.mode("overwrite").parquet(f"{lake}/silver/calendar")
-    prices.write.mode("overwrite").parquet(f"{lake}/silver/prices")
+    calendar.coalesce(1).write.mode("overwrite").parquet(f"{lake}/silver/calendar")
+    prices.coalesce(1).write.mode("overwrite").parquet(f"{lake}/silver/prices")
 
     # Every day ingested so far (for the dimensions). Partition discovery
     # turns the sale_date=... folders back into a column.

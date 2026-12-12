@@ -119,7 +119,7 @@ services:
   airflow-cli:
     <<: *airflow-common
     profiles: ["cli"]
-    entrypoint: ["/bin/bash", "-c"]
+    entrypoint: ["/usr/bin/dumb-init", "--", "/entrypoint", "bash", "-c"]
     command: ["airflow version"]
 
 volumes:

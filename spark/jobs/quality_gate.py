@@ -80,6 +80,7 @@ def main() -> None:
     gold = f"{args.env}_gold"
 
     spark = SparkSession.builder.appName(f"quality-gate-{args.run_date}").getOrCreate()
+    spark.conf.set("spark.sql.shuffle.partitions", "8")
 
     fct = read_bigquery(spark, args.project, f"{gold}.fct_daily_sales", f"sale_date = '{run_date.isoformat()}'").cache()
     agg = read_bigquery(spark, args.project, f"{gold}.agg_daily_store_sales", f"sale_date = '{run_date.isoformat()}'")
