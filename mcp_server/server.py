@@ -352,7 +352,7 @@ def get_model_info() -> dict:
 # -----------------------------------------------------------------------------
 # Health check for Cloud Run / uptime checks (not an MCP tool)
 # -----------------------------------------------------------------------------
-@mcp.custom_route("/healthz", methods=["GET"])
+@mcp.custom_route("/health", methods=["GET"])
 async def healthz(_: Request) -> JSONResponse:
     return JSONResponse({"status": "ok", "model_version": network().version})
 
