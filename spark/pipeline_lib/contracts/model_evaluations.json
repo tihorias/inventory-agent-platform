@@ -1,0 +1,94 @@
+[
+  {
+    "name": "evaluated_at",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "model",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "version",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "role",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "challenger or champion"
+  },
+  {
+    "name": "holdout_cutoff",
+    "type": "DATE",
+    "mode": "REQUIRED",
+    "description": "Last training day; the next 28 days are the holdout"
+  },
+  {
+    "name": "wape",
+    "type": "FLOAT",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "bias",
+    "type": "FLOAT",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "mae",
+    "type": "FLOAT",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "wape_week1",
+    "type": "FLOAT",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "wape_week2",
+    "type": "FLOAT",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "wape_week3",
+    "type": "FLOAT",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "wape_week4",
+    "type": "FLOAT",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "series",
+    "type": "INTEGER",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "promoted",
+    "type": "BOOLEAN",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "decision_reason",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "vertex_resource",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "experiment_run",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "train_rows",
+    "type": "INTEGER",
+    "mode": "NULLABLE"
+  }
+]

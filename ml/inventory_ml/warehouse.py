@@ -67,7 +67,7 @@ class Warehouse:
     def table(self, layer: str, name: str) -> str:
         return f"`{self.project}.{self.env}_{layer}.{name}`"
 
-    def query(self, sql: str, **params) -> pd.DataFrame:
+    def query(self, sql: str, _fast: bool = False, **params) -> pd.DataFrame:
         """Run a parameterised query. Parameters are typed from Python values,
         never string-formatted into the SQL (no injection, cache-friendly)."""
         bq = self.bq
@@ -84,7 +84,9 @@ class Warehouse:
             else:
                 qparams.append(bq.ScalarQueryParameter(name, "STRING", value))
         job = self.client.query(sql, job_config=bq.QueryJobConfig(query_parameters=qparams))
-        return job.result().to_dataframe(create_bqstorage_client=False)
+        # _fast=True streams large results with the BigQuery Storage Read API
+        # (needs google-cloud-bigquery-storage and bigquery.readsessions.create).
+        return job.result().to_dataframe(create_bqstorage_client=_fast)
 
     def write_partition(self, df: pd.DataFrame, layer: str, table: str, day: date) -> int:
         """Replace one day's partition of `<env>_<layer>.<table>` with df."""

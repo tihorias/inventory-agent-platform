@@ -48,6 +48,13 @@ locals {
     forecast_selection = { partition_field = "as_of_date" } # backtest WAPE per series (drift input)
     agent_briefings    = { partition_field = "as_of_date" } # daily LLM briefing + which tools it used
     agent_eval_results = { partition_field = "run_at" }     # agentic eval runs (CI quality gate)
+
+    # Day 3: MLOps, streaming and policy experiments
+    model_evaluations     = { partition_field = "evaluated_at" } # champion vs challenger per training run
+    forecast_accuracy     = { partition_field = "as_of_date" }   # live accuracy by horizon
+    drift_metrics         = { partition_field = "as_of_date" }   # WAPE ratio + PSI, with status
+    stream_reconciliation = { partition_field = "m5_date" }      # POS stream vs daily batch
+    policy_experiments    = { partition_field = "run_at" }       # offline A/B replays of policy rules
   }
   ops_env_tables = {
     for pair in setproduct(var.environments, keys(local.ops_tables)) :

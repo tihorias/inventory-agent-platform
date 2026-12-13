@@ -28,4 +28,3 @@ __pycache__/
 
 # Airflow
 logs/
-agent/eval_report.json

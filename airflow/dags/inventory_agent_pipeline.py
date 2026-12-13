@@ -229,7 +229,7 @@ def inventory_agent_pipeline():
     def publish_decisions(dates: list[str], latest: dict) -> str:
         ctx = get_current_context()
         ctx["outlet_events"][INVENTORY_DECISIONS].extra = {
-            "m5_date": dates[-1], "days_processed": len(dates),
+            "m5_date": dates[-1], "dates": dates, "days_processed": len(dates),
             "fill_rate": latest.get("fill_rate"), "orders": latest.get("orders"),
         }
         return dates[-1]

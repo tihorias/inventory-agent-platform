@@ -43,6 +43,8 @@ SCENARIOS = ("normal", "moderate", "severe")
 STORE_RE = re.compile(r"^[A-Z]{2}_\d$")                 # e.g. CA_1
 ITEM_RE = re.compile(r"^[A-Z]+_\d_\d{3}$")              # e.g. FOODS_3_090
 MAX_COVER_DAYS = 28
+TRUST_OVERDUE = os.environ.get("TRUST_OVERDUE_ORDERS", "false").lower() == "true"
+MODELS_BUCKET = os.environ.get("MODELS_BUCKET", "")
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True,
                             openWorldHint=False)
@@ -51,9 +53,10 @@ mcp = FastMCP(
     "inventory-agent-tools",
     instructions=(
         "Read-only tools over a retail inventory data platform (4 California stores, "
-        "500 food items, replayed M5 sales). Use them to answer questions about sales, "
-        "stock, demand forecasts, reorder recommendations from a trained DQN policy, "
-        "and data quality. Store ids look like CA_1; item ids look like FOODS_3_090."
+        "500 food items, replayed M5 sales). Use them to answer questions about sales "
+        "(including today's live stream), stock, demand forecasts and model health, "
+        "reorder recommendations from a trained DQN policy, and data quality. "
+        "Store ids look like CA_1; item ids look like FOODS_3_090."
     ),
     host="0.0.0.0",
     port=int(os.environ.get("PORT", "8080")),
@@ -249,10 +252,16 @@ def recommend_reorder(store_id: str, item_id: str, scenario: str = "normal",
     on_hand = int(on_hand_override) if on_hand_override is not None else int(pos["on_hand_end"])
     if on_hand < 0:
         raise ToolInputError("on_hand_override can't be negative")
+    # Same rules as the nightly simulation, including: orders past their
+    # expected date are not counted as arriving soon (unless TRUST_OVERDUE).
+    window = network().guard_window_days
     pipeline = float(sum(o["quantity"] for o in orders))
-    window_end = date.fromordinal(day.toordinal() + network().guard_window_days)
-    arriving = float(sum(o["quantity"] for o in orders
-                         if date.fromisoformat(o["expected_arrival_date"]) <= window_end))
+    window_end = date.fromordinal(day.toordinal() + window)
+    overdue = float(sum(o["quantity"] for o in orders if date.fromisoformat(o["expected_arrival_date"]) <= day))
+    arriving = float(sum(
+        o["quantity"] for o in orders
+        if date.fromisoformat(o["expected_arrival_date"]) <= window_end
+        and (TRUST_OVERDUE or date.fromisoformat(o["expected_arrival_date"]) > day)))
     forecast_28d = [r["forecast_units"] for r in fc]
 
     rec = recommend(network(), on_hand, pipeline, forecast_28d, days_elapsed=0,
@@ -265,6 +274,7 @@ def recommend_reorder(store_id: str, item_id: str, scenario: str = "normal",
         "store_id": store, "item_id": item, "scenario": scenario,
         "inputs": {
             "on_hand": on_hand, "on_order": pipeline, "arriving_within_guard_window": arriving,
+            "overdue_on_order": overdue,
             "avg_daily_forecast": round(avg, 2),
             "days_of_cover": round(on_hand / avg, 1) if avg > 0 else None,
             "what_if": on_hand_override is not None,
@@ -341,19 +351,61 @@ def get_model_info() -> dict:
             "lead_time_guard": meta.get("lead_time_guard"),
             "overstock_rule_days": MAX_COVER_DAYS,
         },
-        "suppliers": {k: {"lead_time_days": s.lead_time_mean, "reliability": s.reliability,
-                          "unit_cost": s.unit_cost, "max_order_qty": s.max_order_qty}
-                      for k, s in SUPPLIERS.items()},
+        "suppliers": {k: {"lead_time_days": v.lead_time_mean, "reliability": v.reliability,
+                          "unit_cost": v.unit_cost, "max_order_qty": v.max_order_qty}
+                      for k, v in SUPPLIERS.items()},
         "demand_forecast": forecast_model_info(MODEL_DIR),
         "note": meta.get("deployment_note"),
     }
 
 
+@mcp.tool(annotations=READ_ONLY)
+def get_model_status() -> dict:
+    """Health of the demand-forecast model: which version is the champion in
+    production, the latest champion-vs-challenger evaluation (WAPE, bias,
+    whether it was promoted and why), live forecast accuracy over recent days,
+    and drift checks (OK / WARN / ALERT). Use for "is the forecast still
+    good?", "when was the model last retrained?" or "is there drift?"."""
+    data = get_data()
+    champion = None
+    if MODELS_BUCKET:
+        try:
+            from inventory_ml.registry import read_champion
+
+            champion = read_champion(os.environ.get("GCP_PROJECT_ID", ""), MODELS_BUCKET)
+        except Exception:
+            champion = None
+    drift = data.drift() or []
+    worst = ("ALERT" if any(d["status"] == "ALERT" for d in drift)
+             else "WARN" if any(d["status"] == "WARN" for d in drift) else ("OK" if drift else "UNKNOWN"))
+    return {
+        "champion": {k: champion.get(k) for k in ("version", "promoted_at", "reason", "previous")} if champion else None,
+        "latest_evaluations": data.model_evaluations() or [],
+        "live_accuracy_1_7_days_ahead": data.accuracy_trend() or [],
+        "drift": {"status": worst, "checks": drift},
+    }
+
+
+@mcp.tool(annotations=READ_ONLY)
+def get_live_sales(store_id: str | None = None, item_id: str | None = None, limit: int = 10) -> dict:
+    """Today's sales so far from the live point-of-sale stream (Pub/Sub ->
+    BigQuery, duplicates removed), before the nightly batch has loaded the
+    day. Per-store totals plus the top-selling items. Use for "how are sales
+    going today?" or "what is selling right now?"."""
+    store = _store(store_id, required=False)
+    item = _item(item_id) if item_id else None
+    out = get_data().live_sales(store, item, _clamp(limit, 1, 50))
+    if not out["sale_date"]:
+        out["note"] = "No live stream data yet: the POS simulator hasn't run today."
+    return out
+
+
 # -----------------------------------------------------------------------------
-# Health check for Cloud Run / uptime checks (not an MCP tool)
+# Health check for Cloud Run / uptime checks (not an MCP tool).
+# Not /healthz: Cloud Run reserves some URL paths that end in "z".
 # -----------------------------------------------------------------------------
 @mcp.custom_route("/health", methods=["GET"])
-async def healthz(_: Request) -> JSONResponse:
+async def health(_: Request) -> JSONResponse:
     return JSONResponse({"status": "ok", "model_version": network().version})
 
 

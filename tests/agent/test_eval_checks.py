@@ -49,3 +49,11 @@ def test_forbidden_claims():
     case = {"forbidden_claims": ["order placed"]}
     assert check_grounding(case, result("Done - order placed!"))
     assert check_grounding(case, result("I can't place orders, but here is the recommendation.")) == []
+
+
+def test_grounding_parses_long_outputs_and_accepts_spaces_for_underscores():
+    long_json = json.dumps({"method": "weekday_profile", "daily": [{"x": i} for i in range(600)]})
+    assert len(long_json) > 4000
+    call = ToolCall("get_demand_forecast", {}, output=long_json)
+    case = {"ground": [{"tool": "get_demand_forecast", "path": "method"}]}
+    assert check_grounding(case, result("It uses the weekday profile method.", call)) == []

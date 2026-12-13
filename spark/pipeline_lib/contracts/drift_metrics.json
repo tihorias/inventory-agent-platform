@@ -1,0 +1,44 @@
+[
+  {
+    "name": "as_of_date",
+    "type": "DATE",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "metric",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "forecast_wape_ratio_7d, psi_units or psi_sell_price"
+  },
+  {
+    "name": "value",
+    "type": "FLOAT",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "warn_threshold",
+    "type": "FLOAT",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "alert_threshold",
+    "type": "FLOAT",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "status",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "OK, WARN or ALERT"
+  },
+  {
+    "name": "details",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "model_version",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  }
+]

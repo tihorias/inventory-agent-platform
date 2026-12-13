@@ -166,3 +166,49 @@ class FakeInventoryData:
 
     def latest_briefing(self):
         return []
+
+    # --- Day 3 ------------------------------------------------------------------
+    def model_evaluations(self, limit=4):
+        return [
+            {"evaluated_at": "2026-12-14T06:10:00+00:00", "version": "v2", "role": "challenger",
+             "holdout_cutoff": "2016-02-15", "wape": 0.512, "bias": -0.031, "wape_week1": 0.47,
+             "promoted": True, "decision_reason": "WAPE 0.5120 vs champion 0.6630 (needed <= 0.6564)"},
+            {"evaluated_at": "2026-12-14T06:10:00+00:00", "version": "v1", "role": "champion",
+             "holdout_cutoff": "2016-02-15", "wape": 0.663, "bias": 0.118, "wape_week1": 0.61,
+             "promoted": False, "decision_reason": "WAPE 0.5120 vs champion 0.6630 (needed <= 0.6564)"},
+        ][:limit]
+
+    def drift(self):
+        return [
+            {"as_of_date": self.day.isoformat(), "metric": "forecast_wape_ratio_7d", "value": 1.04,
+             "status": "OK", "details": "live 1-7d WAPE 0.4888 vs holdout 0.4700 over 7 days", "model_version": "v2"},
+            {"as_of_date": self.day.isoformat(), "metric": "psi_units", "value": 0.03, "status": "OK",
+             "details": "last 7 days vs training data (v2)", "model_version": "v2"},
+            {"as_of_date": self.day.isoformat(), "metric": "psi_sell_price", "value": 0.12, "status": "WARN",
+             "details": "last 7 days vs training data (v2)", "model_version": "v2"},
+        ]
+
+    def accuracy_trend(self, days=14):
+        return [{"as_of_date": (self.day - timedelta(days=i)).isoformat(), "wape_1_7d": round(0.47 + 0.01 * (i % 3), 4),
+                 "model_version": "lgbm_demand_v2"} for i in range(min(days, 7))]
+
+    def live_sales(self, store_id, item_id, limit):
+        from streaming.events import day_events
+
+        live_day = self.day + timedelta(days=1)
+        base = self.sales[self.sales["sale_date"] == self.day][["store_id", "item_id", "units"]]
+        ev = day_events(base, live_day, {})
+        ev = ev[ev["event_ts"] < f"{live_day.isoformat()}T15:00:00"]  # "now" = 3 pm
+        ev["revenue"] = ev["units"] * 2.5
+        if store_id:
+            ev = ev[ev["store_id"] == store_id]
+        if item_id:
+            ev = ev[ev["item_id"] == item_id]
+        stores = (ev.groupby("store_id").agg(units=("units", "sum"), transactions=("event_id", "count"),
+                                             revenue=("revenue", "sum"), last_sale_ts=("event_ts", "max"))
+                  .reset_index())
+        items = (ev.groupby(["store_id", "item_id"]).agg(units=("units", "sum"), transactions=("event_id", "count"),
+                                                         revenue=("revenue", "sum"), last_sale_ts=("event_ts", "max"))
+                 .reset_index().sort_values("units", ascending=False).head(limit))
+        return {"sale_date": live_day.isoformat(), "stores": records(stores), "items": records(items)}
+

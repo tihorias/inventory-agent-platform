@@ -1,7 +1,7 @@
 """Unit tests for contract enforcement and the quality checks."""
 
 import json
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 
 import pytest

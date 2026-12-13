@@ -82,6 +82,9 @@ OPEN_METEO_ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
 # The ML/agent tasks run in a separate virtualenv inside the same image
 # (see airflow/Dockerfile) and import code from these mounted folders.
 ML_PYTHON: str = os.environ.get("ML_PYTHON", "/opt/ml-venv/bin/python")
+# Day 3: training, registry and monitoring use google-cloud-aiplatform, which
+# conflicts with the LangChain Gemini client, so they get their own venv.
+MLOPS_PYTHON: str = os.environ.get("MLOPS_PYTHON", "/opt/mlops-venv/bin/python")
 ML_CODE_DIR: str = os.environ.get("ML_CODE_DIR", "/opt/airflow/ml")
 AGENT_CODE_DIR: str = os.environ.get("AGENT_CODE_DIR", "/opt/airflow/agent")
 # Supply disruption scenario the nightly simulation runs under.
@@ -109,7 +112,21 @@ def ml_config() -> dict:
         "ml_code_dir": ML_CODE_DIR,
         "agent_code_dir": AGENT_CODE_DIR,
         "contracts_dir": os.environ.get("CONTRACTS_DIR", "/opt/airflow/spark/pipeline_lib/contracts"),
+        "models_bucket": MODELS_BUCKET,
+        "region": REGION,
+        "serving_image": SERVING_IMAGE_URI,
+        "trust_overdue": os.environ.get("TRUST_OVERDUE_ORDERS", "false").lower() == "true",
         "mcp_server_url": MCP_SERVER_URL,
         "gemini_model": GEMINI_MODEL,
         "vertex_location": VERTEX_LOCATION,
     }
+
+
+# --- Day 3: MLOps and streaming --------------------------------------------------
+# Custom prediction container registered with every model version in Vertex
+# AI Model Registry (built by `make serving-image`).
+SERVING_IMAGE_URI: str = os.environ.get(
+    "SERVING_IMAGE_URI", f"{REGION}-docker.pkg.dev/{PROJECT_ID}/containers/lgbm-serving:latest")
+# Promotion policy for the demand model.
+MIN_IMPROVEMENT: float = float(os.environ.get("MODEL_MIN_IMPROVEMENT", "0.01"))
+MAX_ABS_BIAS: float = float(os.environ.get("MODEL_MAX_ABS_BIAS", "0.25"))

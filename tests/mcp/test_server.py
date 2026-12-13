@@ -11,6 +11,7 @@ EXPECTED_TOOLS = {
     "get_platform_status", "list_stores", "search_items", "get_sales_history",
     "get_inventory_status", "get_demand_forecast", "recommend_reorder",
     "list_reorder_alerts", "get_store_performance", "get_data_quality", "get_model_info",
+    "get_model_status", "get_live_sales",
 }
 
 
@@ -86,3 +87,21 @@ def test_model_info():
     info = call("get_model_info")
     assert info["replenishment_policy"]["model_version"] == "v4b-seed3"
     assert info["suppliers"]["offshore"]["lead_time_days"] == 18
+
+
+def test_model_status_reports_drift_and_evaluations():
+    out = call("get_model_status")
+    assert out["drift"]["status"] == "WARN"           # one WARN, no ALERT in the fake world
+    assert out["latest_evaluations"][0]["promoted"] is True
+    assert out["live_accuracy_1_7_days_ahead"]
+
+
+def test_live_sales_totals_and_filters():
+    out = call("get_live_sales", store_id="CA_1", limit=3)
+    assert out["sale_date"] and 1 <= len(out["items"]) <= 3
+    assert {s["store_id"] for s in out["stores"]} == {"CA_1"}
+
+
+def test_recommend_reports_overdue_orders():
+    out = call("recommend_reorder", store_id="CA_1", item_id="FOODS_3_090")
+    assert "overdue_on_order" in out["inputs"]

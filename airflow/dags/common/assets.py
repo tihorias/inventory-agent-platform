@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from airflow.sdk import Asset
 
-from common.settings import DATASET_GOLD, PROJECT_ID
+from common.settings import DATASET_GOLD, DATASET_OPS, PROJECT_ID
 
 GOLD_DAILY_SALES = Asset(
     name="gold_fct_daily_sales",
@@ -29,4 +29,23 @@ GOLD_DAILY_SALES = Asset(
 INVENTORY_DECISIONS = Asset(
     name="gold_reorder_recommendations",
     uri=f"bigquery://{PROJECT_ID or 'local-project'}/{DATASET_GOLD}/reorder_recommendations",
+)
+
+# Emitted when a bulk historical range has been loaded into gold.
+GOLD_HISTORY = Asset(
+    name="gold_fct_daily_sales_history",
+    uri=f"bigquery://{PROJECT_ID or 'local-project'}/{DATASET_GOLD}/fct_daily_sales_history",
+)
+
+# Emitted by model_monitoring when forecast accuracy or the data has drifted
+# past its threshold. The training DAG listens to it: drift -> retrain now.
+MODEL_DRIFT = Asset(
+    name="model_drift_alert",
+    uri=f"bigquery://{PROJECT_ID or 'local-project'}/{DATASET_OPS}/drift_metrics",
+)
+
+# Emitted by demand_model_training when a new model becomes the champion.
+MODEL_PROMOTED = Asset(
+    name="lgbm_demand_champion",
+    uri=f"gs://{PROJECT_ID or 'local-project'}-models/lgbm_demand/champion.json",
 )

@@ -99,14 +99,15 @@ def _calendar_lookup(calendar: pd.DataFrame) -> pd.DataFrame:
 # -----------------------------------------------------------------------------
 def lightgbm_forecast(wide: pd.DataFrame, prices: pd.Series, calendar: pd.DataFrame,
                       cutoff: pd.Timestamp, horizon: int = HORIZON,
-                      model_dir: str | Path = DEFAULT_MODEL_DIR) -> np.ndarray:
+                      model_dir: str | Path = DEFAULT_MODEL_DIR,
+                      model_file: str | None = None) -> np.ndarray:
     """Return an array (n_series, horizon) of recursive LightGBM forecasts.
 
     wide:    rows = (store_id, item_id), columns = consecutive dates <= cutoff
     prices:  sell price per series for the horizon (same index as `wide`);
              NaN means "not on sale" and sets price_missing = 1
     """
-    booster, item_cats, event_cats = load_booster(model_path(model_dir))
+    booster, item_cats, event_cats = load_booster(model_file or model_path(model_dir))
     cal = _calendar_lookup(calendar)
 
     n = len(wide)
@@ -189,9 +190,9 @@ def _wape(forecast: np.ndarray, actual: np.ndarray) -> np.ndarray:
         return np.where(total > 0, err / total, np.inf)
 
 
-def _run(method, wide, prices, calendar, cutoff, model_dir):
+def _run(method, wide, prices, calendar, cutoff, model_dir, model_file=None):
     if method == "lightgbm":
-        return lightgbm_forecast(wide, prices, calendar, cutoff, model_dir=model_dir)
+        return lightgbm_forecast(wide, prices, calendar, cutoff, model_dir=model_dir, model_file=model_file)
     if method == "weekday_profile":
         return weekday_profile_forecast(wide, cutoff)
     return moving_average_forecast(wide)
@@ -202,12 +203,15 @@ def _run(method, wide, prices, calendar, cutoff, model_dir):
 # -----------------------------------------------------------------------------
 def forecast_all(history: pd.DataFrame, prices: pd.DataFrame, calendar: pd.DataFrame,
                  cutoff, model_dir: str | Path = DEFAULT_MODEL_DIR,
-                 select: bool = True) -> tuple[pd.DataFrame, pd.DataFrame]:
+                 select: bool = True,
+                 model_file: str | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Forecast the 28 days after `cutoff` for every series in `history`.
 
     history:  store_id, item_id, date, units      (daily actual sales)
     prices:   store_id, item_id, sell_price       (price to assume going forward)
     calendar: date, is_snap_day, event_type       (must cover cutoff+28 days)
+    model_file: a specific LightGBM model file (e.g. the current champion
+                downloaded from the registry); default = the bundled v1
 
     Returns (forecasts, selection):
       forecasts: store_id, item_id, forecast_date, horizon_day, forecast_units, method
@@ -226,7 +230,7 @@ def forecast_all(history: pd.DataFrame, prices: pd.DataFrame, calendar: pd.DataF
         past = wide.loc[:, :check_cutoff]
         actual = wide.loc[:, check_cutoff + pd.Timedelta(days=1):].to_numpy(dtype=float)
         for m in METHODS:
-            scores[m] = _wape(_run(m, past, price_series, calendar, check_cutoff, model_dir), actual)
+            scores[m] = _wape(_run(m, past, price_series, calendar, check_cutoff, model_dir, model_file), actual)
         stacked = np.vstack([scores[m] for m in METHODS])  # (methods, series)
         # argmin picks the FIRST method on ties (all inf for zero-sales series),
         # i.e. LightGBM - same as the dashboard's min() over the dict.
@@ -237,7 +241,7 @@ def forecast_all(history: pd.DataFrame, prices: pd.DataFrame, calendar: pd.DataF
 
     # Run each chosen method once over all series (vectorised), then keep the
     # row from the method each series chose.
-    preds = {m: _run(m, wide, price_series, calendar, cutoff, model_dir)
+    preds = {m: _run(m, wide, price_series, calendar, cutoff, model_dir, model_file)
              for m in set(choice)}
     values = np.vstack([preds[c][i] for i, c in enumerate(choice)]) if len(wide) else np.zeros((0, HORIZON))
 

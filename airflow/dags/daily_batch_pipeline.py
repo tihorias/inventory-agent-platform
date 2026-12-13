@@ -414,6 +414,69 @@ def daily_batch_pipeline():
         log.info("Published %s for M5 date %s", GOLD_DAILY_SALES.name, dates["m5_date"])
 
     # -------------------------------------------------------------------------
+    # 7. (Day 3) Reconcile the live stream against the official daily file.
+    # -------------------------------------------------------------------------
+    @task(retries=1)
+    def reconcile_stream(dates: dict) -> dict:
+        """Compare what the POS stream reported for this day (after removing
+        duplicate event_ids) with what the daily batch file says, per store.
+
+        Never fails the pipeline: a stream problem is recorded in
+        ops.stream_reconciliation for the dashboard, the batch is still the
+        source of truth.
+        """
+        from google.cloud import bigquery
+
+        bq = bigquery.Client(project=PROJECT_ID, location=BQ_LOCATION)
+        d = dates["m5_date"]
+        sql = f"""
+            WITH events AS (
+              SELECT event_id, store_id, units, publish_time,
+                     DATE(SAFE.PARSE_TIMESTAMP('%Y-%m-%dT%H:%M:%S', event_ts)) AS sale_date
+              FROM `{PROJECT_ID}.{DATASET_BRONZE}.sale_events_stream`
+              WHERE publish_time >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 30 DAY)
+            ),
+            raw AS (SELECT store_id, COUNT(*) AS raw_events FROM events WHERE sale_date = @d GROUP BY 1),
+            dedup AS (
+              SELECT store_id, SUM(units) AS units, COUNT(*) AS events FROM (
+                SELECT * FROM events WHERE sale_date = @d
+                QUALIFY ROW_NUMBER() OVER (PARTITION BY event_id ORDER BY publish_time) = 1)
+              GROUP BY 1
+            ),
+            batch AS (
+              SELECT store_id, SUM(units) AS units FROM `{PROJECT_ID}.{ENV}_gold.fct_daily_sales`
+              WHERE sale_date = @d GROUP BY 1
+            )
+            SELECT b.store_id, b.units AS batch_units, s.units AS stream_units, s.events AS stream_events,
+                   r.raw_events - s.events AS duplicates_dropped
+            FROM batch b LEFT JOIN dedup s USING (store_id) LEFT JOIN raw r USING (store_id)
+        """
+        try:
+            rows = list(bq.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=[
+                bigquery.ScalarQueryParameter("d", "DATE", d)])).result())
+        except Exception as exc:  # e.g. the stream table doesn't exist yet
+            log.warning("Stream reconciliation skipped: %s", exc)
+            return {"status": "SKIPPED", "reason": str(exc)[:200]}
+
+        now = pendulum.now("UTC").to_iso8601_string()
+        out = []
+        for r in rows:
+            stream = r.stream_units
+            status = "NO_STREAM" if stream is None else ("MATCH" if stream == r.batch_units else "MISMATCH")
+            out.append({"m5_date": d, "store_id": r.store_id, "batch_units": r.batch_units,
+                        "stream_units": stream, "stream_events": r.stream_events,
+                        "duplicates_dropped": r.duplicates_dropped,
+                        "diff_units": None if stream is None else stream - r.batch_units,
+                        "status": status, "checked_at": now})
+        table = f"{PROJECT_ID}.{ENV}_ops.stream_reconciliation"
+        bq.load_table_from_json(out, f"{table}${dates['partition']}", job_config=bigquery.LoadJobConfig(
+            schema=bq.get_table(table).schema,
+            write_disposition=bigquery.WriteDisposition.WRITE_TRUNCATE)).result()
+        summary = {s: sum(1 for o in out if o["status"] == s) for s in ("MATCH", "MISMATCH", "NO_STREAM")}
+        log.info("Stream reconciliation for %s: %s", d, summary)
+        return summary
+
+    # -------------------------------------------------------------------------
     # Wiring. TaskFlow calls create dependencies from the data passed between
     # them; `>>` adds the rest.
     # -------------------------------------------------------------------------
@@ -426,6 +489,7 @@ def daily_batch_pipeline():
     dates >> code_synced  # don't upload code for a day that will be skipped
     [sales_loaded, weather_loaded, code_synced] >> spark_transform >> spark_quality_gate
     spark_quality_gate >> publish_gold_asset(dates)
+    spark_quality_gate >> reconcile_stream(dates)
 
 
 daily_batch_pipeline()

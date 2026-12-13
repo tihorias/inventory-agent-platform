@@ -147,6 +147,50 @@ make eval                            # agentic evals (fake data, live Gemini)
   never called `recommend_reorder`, or quotes a number that isn't in the tool
   output, fails.
 
+## Day 3: history, MLOps and streaming
+
+| Piece | Where | What it does |
+|---|---|---|
+| History load | `airflow/dags/history_backfill.py`, `spark/jobs/history_load.py` | Loads about 13 months of history in **one Spark batch** instead of 400 daily runs. Gold is replaced with one BigQuery transaction (`DELETE` range + `INSERT` from staging), so a rerun never leaves a half-written range. |
+| Retraining | `airflow/dags/demand_model_training.py`, `ml/inventory_ml/training.py` | Every Monday, or when drift fires, or after a history load. Trains a challenger, scores challenger and champion on the same last-28-day holdout, and promotes only if WAPE improves by at least 1% and bias stays within ±0.25. |
+| Registry | `ml/inventory_ml/registry.py`, `serving/` | Every version goes to GCS **and** the **Vertex AI Model Registry** (aliases `champion` / `challenger`) with a small serving container; metrics and params go to **Vertex AI Experiments**. The pipeline reads the champion pointer, so promoting a model needs no deploy. |
+| Monitoring | `airflow/dags/model_monitoring.py` | After each day's decisions: accuracy by horizon, live-vs-holdout WAPE ratio, and PSI drift of units and price. Results go to BigQuery and **Cloud Monitoring** (alert policies, optional email). An ALERT starts retraining, with a 3-day cooldown. |
+| Streaming | `streaming/`, `infra/terraform/streaming.tf` | A POS simulator publishes the day's sales as events to **Pub/Sub** (Avro schema). A **BigQuery subscription** writes them with no code to run; bad messages go to a **dead-letter topic**. `gold.live_sales` deduplicates by event id; the batch pipeline reconciles stream vs official totals per store. |
+| Guard fix | `ml/inventory_ml/inventory.py`, `scripts/compare_guard.py` | Orders past their expected date are no longer counted as "arriving soon". An A/B replay measures fill rate, lost sales and stock with and without the fix. |
+| Agent | `mcp_server/server.py` | Two new tools (13 in total): `get_model_status` and `get_live_sales`; two new eval cases. |
+
+### Day 3 runbook
+```bash
+make ml-setup scripts-setup && make test-ml
+make tf-apply                  # streaming + MLOps tables, metrics and alerts
+make serving-image             # container used when registering models in Vertex AI
+make down && make up           # rebuild Airflow with the MLOps virtualenv (after the day's run)
+make history                   # one Spark batch: 2015-01-01 .. day before gold starts
+# history publishes an Asset -> demand_model_training runs by itself
+make monitoring-unpause
+make stream MINUTES=10         # live POS events -> Pub/Sub -> BigQuery
+make compare-guard             # A/B replay of the overdue-order fix
+make mcp-deploy && make eval
+```
+
+### Day 3 design decisions
+- **Backfill history in one Spark job, not 400 DAG runs.** Daily runs are for
+  daily data; a range load is one batch, one transaction, one quality check.
+- **Champion/challenger on the same holdout, with a bias limit.** A model
+  that's more accurate on average but always under-forecasts causes
+  stockouts, so bias is a promotion rule, not just a chart.
+- **The champion is a pointer, not a deployment.** Batch scoring reads
+  `champion.json`; Vertex AI aliases mirror it. Rolling back is moving a pointer.
+- **Two virtualenvs in the Airflow image.** `google-cloud-aiplatform` and
+  LangChain's Gemini client need different `google-genai` versions; separate
+  venvs avoid a dependency fight that pinning can't solve.
+- **Training/serving parity is tested.** One feature builder is used for
+  training, evaluation and the daily forecast, and a test checks they give
+  identical predictions.
+- **Streaming doesn't replace batch.** The stream gives "today so far"; the
+  official daily file stays the source of truth, and the difference is
+  measured every day (`ops.stream_reconciliation`).
+
 ## Design decisions
 - **Dataproc Serverless, not a cluster.** No cluster to size, patch or remember
   to shut down; billing is per second while a batch runs.
@@ -175,14 +219,19 @@ make eval                            # agentic evals (fake data, live Gemini)
 
 ## Roadmap
 - **Day 2 (done):** see above.
-- **Day 3:** MLOps: weekly retraining DAG for the demand model with **Vertex AI
-  Experiments**, champion/challenger promotion, **Vertex AI Model Registry**,
-  forecast **drift monitoring** (WAPE over time, alerting); Pub/Sub streaming
-  path (BigQuery subscription, dead-letter topic); CDC from Cloud SQL Postgres
-  with Datastream.
+- **Day 3 (done):** see above.
 - **Day 4:** Flask dashboard with live panels and "Ask the inventory agent";
   GitHub Actions CI/CD with the agentic evals as a gate; OpenLineage; Airflow
   on a Compute Engine VM; demo video.
+
+## Future improvements
+- **CDC from an operational database.** Supplier lead times and item
+  settings would live in Cloud SQL Postgres (where planners edit them) and
+  Datastream would replicate changes to BigQuery within minutes. The policy
+  is ready for it: `recommend()` and `simulate_day()` already accept
+  supplier overrides, and lead time and reliability are DQN inputs (tested).
+  Left out to keep the project's running cost near zero (Cloud SQL alone is
+  about $10/month).
 
 ## Cost and cleanup
 Serverless Spark bills $0.06 per DCU-hour (standard tier, us-central1) with a
@@ -194,5 +243,15 @@ Day 1 (storage, BigQuery) stays within free-tier levels.
 Day 2 adds: Cloud Run (scales to zero, so cents unless in use), Gemini calls
 (the daily briefing is a handful of calls; an eval run is ~30 calls), and
 Artifact Registry storage (a few hundred MB).
+
+Day 3 adds: one history Spark batch (well under $1, once), weekly training
+inside Airflow (no extra cost), three alert conditions ($0.10 each per
+month), and Pub/Sub + BigQuery subscription writes (free tier at this
+volume). Nothing is deployed to a Vertex AI endpoint and Experiments has no
+TensorBoard behind it, so the registry and experiments cost nothing.
+
+**Running cost: about $0.20-0.35 a day (~$6-10 a month)** with Airflow on
+your laptop: mostly the two daily Spark batches and Gemini for the daily
+briefing. Nothing runs (or costs) on days Airflow is off.
 
 Set a budget alert on the project. When you're done: `terraform destroy`.

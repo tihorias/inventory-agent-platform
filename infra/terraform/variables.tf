@@ -29,3 +29,16 @@ variable "environments" {
   type        = list(string)
   default     = ["dev", "prod"]
 }
+
+# --- Day 3 ---------------------------------------------------------------------
+variable "alert_email" {
+  description = "Where Cloud Monitoring sends model-drift alerts. Empty = no email channel."
+  type        = string
+  default     = ""
+}
+
+variable "streaming_env" {
+  description = "Environment whose bronze dataset receives the live POS stream."
+  type        = string
+  default     = "dev"
+}

@@ -1,0 +1,62 @@
+[
+  {
+    "name": "experiment_id",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "run_at",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "variant",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "start_date",
+    "type": "DATE",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "end_date",
+    "type": "DATE",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "days",
+    "type": "INTEGER",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "fill_rate",
+    "type": "FLOAT",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "lost_sales_units",
+    "type": "INTEGER",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "stockout_item_days",
+    "type": "INTEGER",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "orders_placed",
+    "type": "INTEGER",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "units_ordered",
+    "type": "INTEGER",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "avg_on_hand_units",
+    "type": "FLOAT",
+    "mode": "REQUIRED"
+  }
+]

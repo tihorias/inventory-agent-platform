@@ -127,7 +127,7 @@ class Recommendation:
 
 
 def _build_env(on_hand, pipeline, forecast_28d, days_elapsed, scenario,
-               arriving_within_window, window):
+               arriving_within_window, window, suppliers=None):
     """An environment positioned at the decision day with the given stock."""
     forecast = np.asarray(forecast_28d, dtype=float)
     frame = pd.DataFrame({
@@ -135,7 +135,7 @@ def _build_env(on_hand, pipeline, forecast_28d, days_elapsed, scenario,
         "date": pd.date_range("2000-01-01", periods=len(forecast)),
         "forecast_demand": forecast,
     })
-    env = DashboardEnvironment(frame, disruption_level=scenario, seed=0)
+    env = DashboardEnvironment(frame, suppliers=suppliers, disruption_level=scenario, seed=0)
     env.reset(item_id="item", seed=0)
     env.day_index = int(days_elapsed)
     env.on_hand = int(on_hand)
@@ -162,12 +162,13 @@ def order_units(env, action_id: int) -> int:
     if not spec["supplier"]:
         return 0
     return min(int(np.ceil(env._avg_daily() * spec["quantity_days"])),
-               SUPPLIERS[spec["supplier"]].max_order_qty)
+               env.suppliers[spec["supplier"]].max_order_qty)
 
 
 def recommend(network: QNetwork, on_hand, pipeline, forecast_28d, days_elapsed=0,
               scenario="normal", arriving_within_window=0.0,
-              max_cover_days: float | None = None) -> Recommendation:
+              max_cover_days: float | None = None,
+              suppliers: dict | None = None) -> Recommendation:
     """One recommendation from a planner-supplied state.
 
     on_hand:                units in the store now
@@ -185,9 +186,13 @@ def recommend(network: QNetwork, on_hand, pipeline, forecast_28d, days_elapsed=0
                             many days AND the guard says waiting is safe, the
                             platform overrides to "Do nothing".
                             None (the default) reproduces the original policy.
+    suppliers:              optional {"domestic": SupplierConfig, "offshore": ...}
+                            overriding the defaults (e.g. a planner changed a
+                            supplier's lead time). Lead times and reliability
+                            are part of the DQN's state, so the decision adapts.
     """
     env = _build_env(on_hand, pipeline, forecast_28d, days_elapsed, scenario,
-                     arriving_within_window, network.guard_window_days)
+                     arriving_within_window, network.guard_window_days, suppliers)
     state = env._observation()
     q = network.q_values(state)
     mask, reasons = lead_time_guard_mask(env, network.guard_buffer_days, network.guard_safety_days)

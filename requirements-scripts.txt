@@ -1,0 +1,8 @@
+# Day 3 helper scripts run from your laptop (.venv): POS simulator and the
+# policy comparison. Install with: make scripts-setup
+google-cloud-pubsub==2.44.1
+google-cloud-storage==3.18.1
+google-cloud-bigquery==3.47.2
+db-dtypes==1.9.0
+pandas==3.1.2
+pyarrow>=18

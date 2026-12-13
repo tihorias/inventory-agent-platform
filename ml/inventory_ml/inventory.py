@@ -51,13 +51,13 @@ def _rng(*parts) -> np.random.Generator:
 
 
 def sample_lead_time(supplier: str, scenario: str, store_id: str, item_id: str,
-                     order_date) -> tuple[int, int]:
+                     order_date, suppliers: dict | None = None) -> tuple[int, int]:
     """(expected lead days, actual lead days) for one order.
 
     Mirrors DQNInventoryEnvironment.step: normal lead time, plus an optional
     disruption delay, plus an occasional reliability failure (3-7 days).
     """
-    cfg = SUPPLIERS[supplier]
+    cfg = (suppliers or SUPPLIERS)[supplier]
     rng = _rng(store_id, item_id, order_date, supplier)
     lead = max(1, int(round(rng.normal(cfg.lead_time_mean, cfg.lead_time_std))))
     probability, max_extra = DISRUPTION_DELAY[supplier][scenario]
@@ -77,6 +77,8 @@ def simulate_day(
     seed_daily_rate: pd.DataFrame,
     network: QNetwork,
     scenario: str = "normal",
+    trust_overdue: bool = False,
+    suppliers: dict | None = None,
 ) -> dict[str, pd.DataFrame]:
     """Advance the simulated inventory by one day and decide tomorrow's orders.
 
@@ -87,6 +89,13 @@ def simulate_day(
                       expected_arrival_date, actual_arrival_date (open at end of d-1)
     seed_daily_rate:  store_id, item_id, avg_daily_units (used when a series has
                       no previous position, i.e. on the very first day)
+    trust_overdue:    False (default): an order past its expected date that
+                      hasn't arrived is NOT counted as arriving soon, so the
+                      lead-time guard can order a domestic "bridge" instead of
+                      waiting on a late truck. True = the original behaviour.
+    suppliers:        optional supplier settings to use instead of the
+                      defaults the DQN was trained with (lead time and
+                      reliability are DQN inputs; see policy.recommend)
 
     Returns three DataFrames, all for as_of_date d:
       positions        one row per series: stock movements and closing state
@@ -140,18 +149,24 @@ def simulate_day(
         # 5. Decide tomorrow's order with the trained policy.
         pipeline = float(sum(o["quantity"] for o in open_rows))
         # Orders EXPECTED to land inside the guard window (d+1 .. d+window).
-        arriving = float(sum(o["quantity"] for o in open_rows
-                             if o["expected_arrival_date"] <= d + timedelta(days=window)))
+        # An OVERDUE order (expected on or before today, still not here) is
+        # late for a reason; unless told to trust it, don't count on it.
+        overdue = float(sum(o["quantity"] for o in open_rows if o["expected_arrival_date"] <= d))
+        arriving = float(sum(
+            o["quantity"] for o in open_rows
+            if o["expected_arrival_date"] <= d + timedelta(days=window)
+            and (trust_overdue or o["expected_arrival_date"] > d)
+        ))
         forecast_28d = fc[key]
         rec = recommend(network, on_hand_end, pipeline, forecast_28d, days_elapsed=0,
                         scenario=scenario, arriving_within_window=arriving,
-                        max_cover_days=MAX_COVER_DAYS)
+                        max_cover_days=MAX_COVER_DAYS, suppliers=suppliers)
 
         # 6. Place the order (the simulation auto-approves the recommendation).
         if rec.order_units > 0:
             order_day = d + timedelta(days=1)
             expected_lead, actual_lead = sample_lead_time(rec.supplier, scenario, store_id,
-                                                          item_id, order_day)
+                                                          item_id, order_day, suppliers)
             open_rows.append({
                 "order_id": f"{order_day.isoformat()}-{store_id}-{item_id}",
                 "store_id": store_id, "item_id": item_id, "supplier": rec.supplier,
@@ -170,6 +185,7 @@ def simulate_day(
             "inventory_position": on_hand_end + on_order,
             "avg_daily_forecast": round(avg_fc, 4),
             "days_of_cover": round(on_hand_end / avg_fc, 2) if avg_fc > 0 else None,
+            "overdue_units": int(overdue),
             "is_stockout": lost > 0, "is_seeded": seeded,
         })
         for o in open_rows:

@@ -61,6 +61,12 @@
     "description": "on_hand_end + on_order_units"
   },
   {
+    "name": "overdue_units",
+    "type": "INTEGER",
+    "mode": "NULLABLE",
+    "description": "Units on orders past their expected arrival date (not counted as arriving soon)"
+  },
+  {
     "name": "avg_daily_forecast",
     "type": "FLOAT",
     "mode": "REQUIRED",

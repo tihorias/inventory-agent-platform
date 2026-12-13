@@ -1,0 +1,55 @@
+[
+  {
+    "name": "as_of_date",
+    "type": "DATE",
+    "mode": "REQUIRED",
+    "description": "The actual sales day being scored. Partition column."
+  },
+  {
+    "name": "horizon_day",
+    "type": "INTEGER",
+    "mode": "REQUIRED",
+    "description": "How many days ahead the forecast was made (1 = the day before)"
+  },
+  {
+    "name": "model_version",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "method",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "actual_units",
+    "type": "FLOAT",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "forecast_units",
+    "type": "FLOAT",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "abs_error",
+    "type": "FLOAT",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "series",
+    "type": "INTEGER",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "wape",
+    "type": "FLOAT",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "bias",
+    "type": "FLOAT",
+    "mode": "REQUIRED",
+    "description": "(forecast - actual) / actual"
+  }
+]

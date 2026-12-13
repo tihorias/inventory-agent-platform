@@ -47,8 +47,8 @@ from inventory_agent.runner import AgentResult, ask  # noqa: E402
 
 CASES_FILE = Path(__file__).with_name("cases.json")
 PASS_SCORE = 4  # judge score out of 5
-# How much of each tool output the judge sees. Too little and it flags
-# true numbers as unsupported because it can't see them.
+# How much of each tool output the judge sees. Too little and it flags true
+# numbers as "unsupported" because it can't see them.
 JUDGE_TOOL_CHARS = 12_000
 
 

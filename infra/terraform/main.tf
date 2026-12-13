@@ -18,9 +18,10 @@ locals {
     "cloudbuild.googleapis.com",           # builds images from source
     "aiplatform.googleapis.com",           # Gemini on Vertex AI
     "compute.googleapis.com",              # Airflow VM (Day 4)
-    "sqladmin.googleapis.com",             # Cloud SQL Postgres for CDC (Day 3)
-    "datastream.googleapis.com",           # CDC replication (Day 3)
-    "secretmanager.googleapis.com",        # DB passwords, API secrets
+    "sqladmin.googleapis.com",             # future: Cloud SQL source for CDC (no cost while unused)
+    "datastream.googleapis.com",           # future: CDC replication (no cost while unused)
+    "secretmanager.googleapis.com",        # API secrets (dashboard, Day 4)
+    "monitoring.googleapis.com",           # drift metrics + alert policies (Day 3)
     "datalineage.googleapis.com",          # OpenLineage / Dataplex lineage (Day 4)
   ]
 }

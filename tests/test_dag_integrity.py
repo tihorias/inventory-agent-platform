@@ -38,7 +38,8 @@ def test_no_import_errors(dagbag):
 
 
 def test_expected_dags_present(dagbag):
-    assert {"daily_batch_pipeline", "inventory_agent_pipeline"} <= set(dagbag.dag_ids)
+    assert {"daily_batch_pipeline", "inventory_agent_pipeline", "history_backfill",
+            "demand_model_training", "model_monitoring"} <= set(dagbag.dag_ids)
 
 
 def test_every_dag_has_tags(dagbag):
@@ -49,7 +50,7 @@ def test_every_dag_has_tags(dagbag):
 def test_every_task_retries(dagbag):
     # Exceptions: the quality gate (a failed check must not be retried away)
     # and the best-effort LLM briefing deliberately use retries=0.
-    allowed_no_retry = {"spark_quality_gate", "daily_briefing"}
+    allowed_no_retry = {"spark_quality_gate", "daily_briefing", "spark_history_load"}
     for dag_id, dag in dagbag.dags.items():
         for task in dag.tasks:
             if task.task_id in allowed_no_retry:
@@ -94,3 +95,24 @@ def test_agent_pipeline_is_data_aware(dagbag):
     """It must be triggered by the gold asset, not by a clock."""
     dag = dagbag.get_dag("inventory_agent_pipeline")
     assert "gold_fct_daily_sales" in str(dag.timetable.asset_condition)
+
+
+def test_training_runs_weekly_or_on_drift(dagbag):
+    dag = dagbag.get_dag("demand_model_training")
+    text = str(dag.timetable.asset_condition)
+    assert "model_drift_alert" in text and "gold_fct_daily_sales_history" in text
+    assert dag.timetable.summary  # has a cron part too
+    order = ["bootstrap_registry", "train_challenger", "evaluate_champion", "decide_and_register",
+             "publish_champion"]
+    for upstream, downstream in zip(order, order[1:]):
+        assert downstream in dag.get_task(upstream).downstream_task_ids
+
+
+def test_monitoring_follows_decisions(dagbag):
+    dag = dagbag.get_dag("model_monitoring")
+    assert "gold_reorder_recommendations" in str(dag.timetable.asset_condition)
+
+
+def test_history_backfill_is_manual(dagbag):
+    dag = dagbag.get_dag("history_backfill")
+    assert type(dag.timetable).__name__ == "NullTimetable"  # schedule=None

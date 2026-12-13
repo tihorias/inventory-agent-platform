@@ -42,4 +42,9 @@ COPY requirements-ml.txt /requirements-ml.txt
 RUN python -m venv /opt/ml-venv && \
     /opt/ml-venv/bin/pip install --no-cache-dir -r /requirements-ml.txt && \
     chmod -R a+rX /opt/ml-venv
+# Day 3: training, Vertex AI registry/experiments and monitoring.
+COPY requirements-mlops.txt /requirements-mlops.txt
+RUN python -m venv /opt/mlops-venv && \
+    /opt/mlops-venv/bin/pip install --no-cache-dir -r /requirements-mlops.txt && \
+    chmod -R a+rX /opt/mlops-venv
 USER airflow

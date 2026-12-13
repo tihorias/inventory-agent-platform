@@ -19,7 +19,8 @@ from .mcp_client import load_tools
 from .prompts import BRIEFING_PROMPT
 
 
-# Keep whole tool outputs: the evals parse them as JSON.
+# Keep whole tool outputs (the evals parse them as JSON; a cut-off JSON can't
+# be parsed). 28-day forecasts are ~5 KB; this cap only guards against huge ones.
 MAX_TOOL_OUTPUT = 50_000
 
 

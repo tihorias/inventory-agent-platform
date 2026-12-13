@@ -12,4 +12,5 @@ langgraph==1.3.3
 langchain-mcp-adapters==0.3.2
 langchain-google-genai==4.6.0
 mcp==1.30.0
+google-cloud-storage==3.18.1   # reads the champion model from the registry bucket
 pendulum>=3,<4          # lets Airflow pass dates to these tasks without a warning

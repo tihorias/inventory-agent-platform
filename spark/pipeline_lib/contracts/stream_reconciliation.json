@@ -1,0 +1,51 @@
+[
+  {
+    "name": "m5_date",
+    "type": "DATE",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "store_id",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "batch_units",
+    "type": "INTEGER",
+    "mode": "REQUIRED",
+    "description": "Units in the official daily file (gold)"
+  },
+  {
+    "name": "stream_units",
+    "type": "INTEGER",
+    "mode": "NULLABLE",
+    "description": "Units from POS events after de-duplication"
+  },
+  {
+    "name": "stream_events",
+    "type": "INTEGER",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "duplicates_dropped",
+    "type": "INTEGER",
+    "mode": "NULLABLE",
+    "description": "Re-delivered events removed by event_id"
+  },
+  {
+    "name": "diff_units",
+    "type": "INTEGER",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "status",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "MATCH, MISMATCH or NO_STREAM"
+  },
+  {
+    "name": "checked_at",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED"
+  }
+]

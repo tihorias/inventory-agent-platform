@@ -171,6 +171,54 @@ class InventoryData:
             FROM {self.t('ops', 'dq_results')} WHERE m5_date = @d ORDER BY status, check_name
         """, d=day))
 
+    # --- Day 3: models and the live stream ---------------------------------------
+    def _safe(self, sql: str, **params) -> list[dict] | None:
+        """Tables created on Day 3 may not have data yet: None instead of an error."""
+        try:
+            return records(self.wh.query(sql, **params))
+        except Exception:
+            return None
+
+    def model_evaluations(self, limit: int = 4) -> list[dict] | None:
+        return self._safe(f"""
+            SELECT evaluated_at, version, role, holdout_cutoff, wape, bias, wape_week1, promoted, decision_reason
+            FROM {self.t('ops', 'model_evaluations')} ORDER BY evaluated_at DESC, role DESC LIMIT @n
+        """, n=limit)
+
+    def drift(self) -> list[dict] | None:
+        return self._safe(f"""
+            SELECT as_of_date, metric, value, status, details, model_version
+            FROM {self.t('ops', 'drift_metrics')}
+            WHERE as_of_date = (SELECT MAX(as_of_date) FROM {self.t('ops', 'drift_metrics')})
+        """)
+
+    def accuracy_trend(self, days: int = 14) -> list[dict] | None:
+        return self._safe(f"""
+            SELECT as_of_date, ROUND(SUM(abs_error) / NULLIF(SUM(actual_units), 0), 4) AS wape_1_7d,
+                   ANY_VALUE(model_version) AS model_version
+            FROM {self.t('ops', 'forecast_accuracy')} WHERE horizon_day <= 7
+            GROUP BY 1 ORDER BY 1 DESC LIMIT @n
+        """, n=days)
+
+    def live_sales(self, store_id: str | None, item_id: str | None, limit: int) -> dict:
+        day = self._safe(f"SELECT MAX(sale_date) AS d FROM {self.t('gold', 'live_sales')}")
+        if not day or not day[0]["d"]:
+            return {"sale_date": None, "stores": [], "items": []}
+        d = date.fromisoformat(day[0]["d"])
+        stores = self._safe(f"""
+            SELECT store_id, SUM(units) AS units, SUM(transactions) AS transactions, ROUND(SUM(revenue), 2) AS revenue,
+                   MAX(last_sale_ts) AS last_sale_ts, MAX(last_received_at) AS last_received_at
+            FROM {self.t('gold', 'live_sales')} WHERE sale_date = @d AND (@store = '' OR store_id = @store)
+            GROUP BY 1 ORDER BY 1
+        """, d=d, store=store_id or "")
+        items = self._safe(f"""
+            SELECT store_id, item_id, units, transactions, revenue, last_sale_ts
+            FROM {self.t('gold', 'live_sales')}
+            WHERE sale_date = @d AND (@store = '' OR store_id = @store) AND (@item = '' OR item_id = @item)
+            ORDER BY units DESC LIMIT @n
+        """, d=d, store=store_id or "", item=item_id or "", n=limit)
+        return {"sale_date": d.isoformat(), "stores": stores or [], "items": items or []}
+
     def latest_briefing(self) -> list[dict]:
         return records(self.wh.query(f"""
             SELECT as_of_date, generated_at, briefing, tools_used

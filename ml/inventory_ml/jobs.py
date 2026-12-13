@@ -20,7 +20,7 @@ from datetime import date, timedelta
 
 import pandas as pd
 
-from . import forecast
+from . import forecast, registry
 from .inventory import simulate_day
 from .policy import QNetwork
 from .warehouse import Warehouse
@@ -28,7 +28,7 @@ from .warehouse import Warehouse
 log = logging.getLogger(__name__)
 
 HISTORY_DAYS = 120  # enough for the 56-day backtest + the 28-day lags
-FORECAST_MODEL_VERSION = "lgbm_demand_v1"
+FORECAST_MODEL_NAME = "lgbm_demand"
 
 
 def _wh(cfg: dict) -> Warehouse:
@@ -73,21 +73,27 @@ def load_forecast_inputs(wh: Warehouse, d: date):
 
 def run_forecasts(dates, cfg: dict) -> list[dict]:
     wh = _wh(cfg)
+    # The champion from the model registry (GCS pointer); falls back to the
+    # bundled v1 if none has been promoted yet.
+    model_file, version = registry.champion_model_file(cfg["project"], cfg.get("models_bucket"))
+    model_version = f"{FORECAST_MODEL_NAME}_{version}"
+    log.info("Forecasting with %s (%s)", model_version, model_file or "bundled")
     summary = []
     for d in _as_dates(dates):
         history, prices, calendar = load_forecast_inputs(wh, d)
         if history.empty or history["date"].max().date() != d:
             raise RuntimeError(f"No gold sales for {d}: run daily_batch_pipeline for that day first")
         fc, selection = forecast.forecast_all(history, prices, calendar, d,
-                                              model_dir=cfg.get("model_dir", forecast.DEFAULT_MODEL_DIR))
+                                              model_dir=cfg.get("model_dir", forecast.DEFAULT_MODEL_DIR),
+                                              model_file=model_file)
         fc.insert(0, "as_of_date", d)
-        fc["model_version"] = FORECAST_MODEL_VERSION
+        fc["model_version"] = model_version
         selection.insert(0, "as_of_date", d)
         n = wh.write_partition(fc, "gold", "demand_forecast", d)
         wh.write_partition(selection, "ops", "forecast_selection", d)
         methods = selection["method"].value_counts().to_dict()
         log.info("%s: %s forecast rows, methods %s", d, n, methods)
-        summary.append({"date": d.isoformat(), "rows": n, "methods": methods,
+        summary.append({"date": d.isoformat(), "rows": n, "methods": methods, "model": model_version,
                         "history_days": int(selection["history_days"].iloc[0]) if len(selection) else 0})
     return summary
 
@@ -131,7 +137,8 @@ def run_replenishment(dates, cfg: dict) -> list[dict]:
         if forecasts.empty:
             raise RuntimeError(f"No forecasts for {d}: the forecast task must run first")
 
-        out = simulate_day(d, demand, forecasts, prev, orders, seed, network, scenario)
+        out = simulate_day(d, demand, forecasts, prev, orders, seed, network, scenario,
+                           trust_overdue=bool(cfg.get("trust_overdue", False)))
         wh.write_partition(out["positions"], "gold", "inventory_position", d)
         wh.write_partition(out["open_orders"], "gold", "open_orders", d)
         wh.write_partition(out["recommendations"], "gold", "reorder_recommendations", d)

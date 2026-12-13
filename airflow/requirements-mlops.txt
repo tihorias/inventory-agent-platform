@@ -1,0 +1,15 @@
+# Packages for the training / registry / monitoring tasks, installed into
+# /opt/mlops-venv (see Dockerfile). Separate from /opt/ml-venv because
+# google-cloud-aiplatform pins an older google-genai than LangChain's Gemini
+# client needs: two small venvs beat one dependency fight.
+numpy==2.5.5
+pandas==3.1.2
+pyarrow>=18
+lightgbm==4.7.0
+google-cloud-bigquery==3.47.2
+google-cloud-bigquery-storage==2.44.0
+db-dtypes==1.9.0
+google-cloud-storage==3.18.1
+google-cloud-aiplatform==2.12.0
+google-cloud-monitoring==2.32.0
+pendulum>=3,<4
