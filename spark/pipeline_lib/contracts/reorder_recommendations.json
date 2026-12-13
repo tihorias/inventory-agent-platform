@@ -1,0 +1,106 @@
+[
+  {
+    "name": "as_of_date",
+    "type": "DATE",
+    "mode": "REQUIRED",
+    "description": "Decision made at the end of this day for the next day. Partition column."
+  },
+  {
+    "name": "store_id",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "item_id",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "action_id",
+    "type": "INTEGER",
+    "mode": "REQUIRED",
+    "description": "0..6, see ml/models/dqn_v4_metadata.json"
+  },
+  {
+    "name": "action",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "supplier",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "domestic, offshore or none"
+  },
+  {
+    "name": "order_units",
+    "type": "INTEGER",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "network_action",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "What the DQN alone would have chosen"
+  },
+  {
+    "name": "guard_changed",
+    "type": "BOOLEAN",
+    "mode": "REQUIRED",
+    "description": "TRUE if the lead-time guard overrode the network"
+  },
+  {
+    "name": "overstock_rule",
+    "type": "BOOLEAN",
+    "mode": "REQUIRED",
+    "description": "TRUE if the overstock rule forced 'Do nothing'"
+  },
+  {
+    "name": "guard_reasons",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "baseline_action",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "Fixed reorder-point policy, for comparison"
+  },
+  {
+    "name": "baseline_units",
+    "type": "INTEGER",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "on_hand",
+    "type": "INTEGER",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "on_order",
+    "type": "INTEGER",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "q_values",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "Comma-separated Q-values for actions 0..6"
+  },
+  {
+    "name": "scenario",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "Supply disruption scenario: normal, moderate or severe"
+  },
+  {
+    "name": "model_version",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "_created_at",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED"
+  }
+]

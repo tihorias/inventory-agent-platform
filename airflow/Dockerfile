@@ -21,3 +21,25 @@ RUN PY_VER="$(python -c 'import sys; print(f"{sys.version_info.major}.{sys.versi
       "apache-airflow==${AIRFLOW_VERSION}" \
       -r /requirements.txt \
       --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-${AIRFLOW_VERSION}/constraints-${PY_VER}.txt"
+
+# -----------------------------------------------------------------------------
+# Day 2: a SEPARATE virtualenv for the ML + agent tasks.
+#
+# LightGBM, LangChain/LangGraph and the MCP client have their own dependency
+# trees. Installing them next to Airflow risks version conflicts with
+# Airflow's constraints. Instead, those tasks use @task.external_python with
+# /opt/ml-venv/bin/python: same container, isolated packages. (The same idea
+# as KubernetesPodOperator, without needing Kubernetes.)
+# -----------------------------------------------------------------------------
+USER root
+# LightGBM needs the OpenMP runtime (libgomp), which the slim base image lacks.
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends libgomp1 && \
+    rm -rf /var/lib/apt/lists/*
+COPY requirements-ml.txt /requirements-ml.txt
+# Same Python as Airflow (external_python passes arguments by pickling them,
+# which needs matching Python versions).
+RUN python -m venv /opt/ml-venv && \
+    /opt/ml-venv/bin/pip install --no-cache-dir -r /requirements-ml.txt && \
+    chmod -R a+rX /opt/ml-venv
+USER airflow

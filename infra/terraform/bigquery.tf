@@ -34,6 +34,24 @@ locals {
     dim_store              = { partition_field = null, clustering = null }
     dim_item               = { partition_field = null, clustering = null }
     dim_item_price_history = { partition_field = null, clustering = ["store_id", "item_id"] }
+
+    # Day 2: written by the inventory_agent_pipeline DAG (forecast + DQN).
+    # One partition per business day, replaced on every (re)run.
+    demand_forecast         = { partition_field = "as_of_date", clustering = ["store_id", "item_id"] }
+    inventory_position      = { partition_field = "as_of_date", clustering = ["store_id", "item_id"] }
+    open_orders             = { partition_field = "as_of_date", clustering = ["store_id", "item_id"] }
+    reorder_recommendations = { partition_field = "as_of_date", clustering = ["store_id", "action"] }
+  }
+
+  # Ops tables written by the agent side of the platform (Day 2).
+  ops_tables = {
+    forecast_selection = { partition_field = "as_of_date" } # backtest WAPE per series (drift input)
+    agent_briefings    = { partition_field = "as_of_date" } # daily LLM briefing + which tools it used
+    agent_eval_results = { partition_field = "run_at" }     # agentic eval runs (CI quality gate)
+  }
+  ops_env_tables = {
+    for pair in setproduct(var.environments, keys(local.ops_tables)) :
+    "${pair[0]}.${pair[1]}" => merge(local.ops_tables[pair[1]], { env = pair[0], table = pair[1] })
   }
 
   # (env, table) pairs -> {"dev.fct_daily_sales" = {...}, ...}
@@ -204,4 +222,20 @@ resource "google_bigquery_table" "dq_results" {
   }
 
   schema = file("${local.contracts_dir}/dq_results.json")
+}
+
+# Agent-side ops tables (Day 2). Same contract-file pattern as gold.
+resource "google_bigquery_table" "ops" {
+  for_each = local.ops_env_tables
+
+  dataset_id          = google_bigquery_dataset.layer["${each.value.env}_ops"].dataset_id
+  table_id            = each.value.table
+  deletion_protection = false
+
+  time_partitioning {
+    type  = "DAY"
+    field = each.value.partition_field
+  }
+
+  schema = file("${local.contracts_dir}/${each.value.table}.json")
 }

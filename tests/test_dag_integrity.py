@@ -38,7 +38,7 @@ def test_no_import_errors(dagbag):
 
 
 def test_expected_dags_present(dagbag):
-    assert "daily_batch_pipeline" in dagbag.dag_ids
+    assert {"daily_batch_pipeline", "inventory_agent_pipeline"} <= set(dagbag.dag_ids)
 
 
 def test_every_dag_has_tags(dagbag):
@@ -47,8 +47,9 @@ def test_every_dag_has_tags(dagbag):
 
 
 def test_every_task_retries(dagbag):
-    # Exception: the quality gate deliberately uses retries=0.
-    allowed_no_retry = {"spark_quality_gate"}
+    # Exceptions: the quality gate (a failed check must not be retried away)
+    # and the best-effort LLM briefing deliberately use retries=0.
+    allowed_no_retry = {"spark_quality_gate", "daily_briefing"}
     for dag_id, dag in dagbag.dags.items():
         for task in dag.tasks:
             if task.task_id in allowed_no_retry:
@@ -77,3 +78,19 @@ def test_spark_batches_are_configured(dagbag):
         execution = batch["environment_config"]["execution_config"]
         assert execution["service_account"].startswith("spark-runner@")
         assert execution["subnetwork_uri"].endswith("/subnetworks/spark-subnet")
+
+
+def test_agent_pipeline_shape(dagbag):
+    dag = dagbag.get_dag("inventory_agent_pipeline")
+    order = ["resolve_dates", "forecast_demand", "simulate_and_decide", "check_outputs",
+             "publish_decisions", "daily_briefing"]
+    assert set(order) == set(dag.task_ids)
+    for upstream, downstream in zip(order, order[1:]):
+        assert downstream in dag.get_task(upstream).downstream_task_ids
+    assert dag.max_active_runs == 1  # days must run in order
+
+
+def test_agent_pipeline_is_data_aware(dagbag):
+    """It must be triggered by the gold asset, not by a clock."""
+    dag = dagbag.get_dag("inventory_agent_pipeline")
+    assert "gold_fct_daily_sales" in str(dag.timetable.asset_condition)

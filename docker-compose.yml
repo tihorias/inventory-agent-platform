@@ -35,9 +35,15 @@ x-airflow-common: &airflow-common
     # Airflow connection "google_cloud_default", defined by environment
     # variable. With no key path in it, it falls back to the credentials above.
     AIRFLOW_CONN_GOOGLE_CLOUD_DEFAULT: '{"conn_type": "google_cloud_platform"}'
+    # Day 2: where the ML/agent tasks find their code and the table contracts.
+    ML_CODE_DIR: /opt/airflow/ml
+    AGENT_CODE_DIR: /opt/airflow/agent
+    CONTRACTS_DIR: /opt/airflow/spark/pipeline_lib/contracts
   volumes:
     - ./airflow/dags:/opt/airflow/dags
     - ./spark:/opt/airflow/spark
+    - ./ml:/opt/airflow/ml          # Day 2: forecasting + DQN + inventory simulation
+    - ./agent:/opt/airflow/agent    # Day 2: LangGraph agent (daily briefing)
     - ./tests:/opt/airflow/tests
     - ./keys:/opt/airflow/keys:ro
     - airflow-logs:/opt/airflow/logs

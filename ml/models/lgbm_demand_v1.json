@@ -1,0 +1,11 @@
+{
+  "model_name": "lgbm_demand",
+  "model_version": "v1",
+  "source": "Inventory Optimization Agent notebook, Phase 1 (LGBMRegressor), exported to LightGBM native text format",
+  "trained_on": "90 products from store CA_1 (M5)",
+  "objective": "regression",
+  "params": {"n_estimators": 500, "learning_rate": 0.05, "num_leaves": 31, "subsample": 0.8, "colsample_bytree": 0.8, "random_state": 42},
+  "features": ["item_id", "lag_7", "lag_14", "lag_28", "rolling_mean_7", "rolling_mean_28", "sell_price", "price_missing", "month", "day_of_week", "day_of_month", "is_weekend", "snap_CA", "event_type_1"],
+  "categorical_features": ["item_id", "event_type_1"],
+  "notes": "Items the model was not trained on are passed with item_id missing; the forecast then relies on the series' own lags, price and calendar."
+}

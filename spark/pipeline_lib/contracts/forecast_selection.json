@@ -1,0 +1,47 @@
+[
+  {
+    "name": "as_of_date",
+    "type": "DATE",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "store_id",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "item_id",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "method",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "wape_lightgbm",
+    "type": "FLOAT",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "wape_weekday_profile",
+    "type": "FLOAT",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "wape_moving_average",
+    "type": "FLOAT",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "history_days",
+    "type": "INTEGER",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "_created_at",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED"
+  }
+]

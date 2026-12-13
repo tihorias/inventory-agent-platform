@@ -77,3 +77,39 @@ WEATHER_LOCATION = {
     "timezone": "America/Los_Angeles",
 }
 OPEN_METEO_ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
+
+# --- Day 2: ML + agent ----------------------------------------------------------
+# The ML/agent tasks run in a separate virtualenv inside the same image
+# (see airflow/Dockerfile) and import code from these mounted folders.
+ML_PYTHON: str = os.environ.get("ML_PYTHON", "/opt/ml-venv/bin/python")
+ML_CODE_DIR: str = os.environ.get("ML_CODE_DIR", "/opt/airflow/ml")
+AGENT_CODE_DIR: str = os.environ.get("AGENT_CODE_DIR", "/opt/airflow/agent")
+# Supply disruption scenario the nightly simulation runs under.
+SUPPLY_SCENARIO: str = os.environ.get("SUPPLY_SCENARIO", "normal")
+# On the very first run, simulate this many recent days so the dashboard
+# has some inventory history; later runs only process new days.
+INITIAL_SIM_DAYS: int = int(os.environ.get("INITIAL_SIM_DAYS", "14"))
+# Never catch up more than this many days in one run.
+MAX_CATCHUP_DAYS: int = int(os.environ.get("MAX_CATCHUP_DAYS", "45"))
+# Cloud Run URL of the MCP server, e.g. https://inventory-mcp-xxxx.run.app/mcp
+# Empty = skip the daily LLM briefing.
+MCP_SERVER_URL: str = os.environ.get("MCP_SERVER_URL", "")
+GEMINI_MODEL: str = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
+VERTEX_LOCATION: str = os.environ.get("VERTEX_LOCATION", "global")
+
+
+def ml_config() -> dict:
+    """Plain-dict config handed to the ML tasks (they can't import Airflow)."""
+    return {
+        "project": PROJECT_ID,
+        "env": ENV,
+        "bq_location": BQ_LOCATION,
+        "scenario": SUPPLY_SCENARIO,
+        "model_dir": f"{ML_CODE_DIR}/models",
+        "ml_code_dir": ML_CODE_DIR,
+        "agent_code_dir": AGENT_CODE_DIR,
+        "contracts_dir": os.environ.get("CONTRACTS_DIR", "/opt/airflow/spark/pipeline_lib/contracts"),
+        "mcp_server_url": MCP_SERVER_URL,
+        "gemini_model": GEMINI_MODEL,
+        "vertex_location": VERTEX_LOCATION,
+    }

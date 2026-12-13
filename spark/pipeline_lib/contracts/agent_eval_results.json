@@ -1,0 +1,74 @@
+[
+  {
+    "name": "eval_run_id",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "run_at",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "case_id",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "category",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "question",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "passed",
+    "type": "BOOLEAN",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "trajectory_ok",
+    "type": "BOOLEAN",
+    "mode": "REQUIRED",
+    "description": "Required tools were called and forbidden ones were not"
+  },
+  {
+    "name": "judge_score",
+    "type": "FLOAT",
+    "mode": "NULLABLE",
+    "description": "LLM-as-judge score 0..1 for groundedness/helpfulness"
+  },
+  {
+    "name": "judge_reason",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "tools_called",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "answer",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  },
+  {
+    "name": "latency_seconds",
+    "type": "FLOAT",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "model",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "git_sha",
+    "type": "STRING",
+    "mode": "NULLABLE"
+  }
+]

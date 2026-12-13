@@ -1,0 +1,56 @@
+[
+  {
+    "name": "as_of_date",
+    "type": "DATE",
+    "mode": "REQUIRED",
+    "description": "Snapshot date: orders still open at the end of this day. Partition column."
+  },
+  {
+    "name": "order_id",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "store_id",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "item_id",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "supplier",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "domestic or offshore"
+  },
+  {
+    "name": "quantity",
+    "type": "INTEGER",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "order_date",
+    "type": "DATE",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "expected_arrival_date",
+    "type": "DATE",
+    "mode": "REQUIRED",
+    "description": "order_date + the supplier's mean lead time"
+  },
+  {
+    "name": "actual_arrival_date",
+    "type": "DATE",
+    "mode": "REQUIRED",
+    "description": "Simulated arrival incl. random delays (known only to the simulator)"
+  },
+  {
+    "name": "_created_at",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED"
+  }
+]

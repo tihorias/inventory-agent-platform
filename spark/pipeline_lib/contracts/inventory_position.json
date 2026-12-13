@@ -1,0 +1,91 @@
+[
+  {
+    "name": "as_of_date",
+    "type": "DATE",
+    "mode": "REQUIRED",
+    "description": "Business day this closing position is for. Partition column."
+  },
+  {
+    "name": "store_id",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "item_id",
+    "type": "STRING",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "on_hand_start",
+    "type": "INTEGER",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "received_units",
+    "type": "INTEGER",
+    "mode": "REQUIRED",
+    "description": "Supplier deliveries that arrived today"
+  },
+  {
+    "name": "demand_units",
+    "type": "INTEGER",
+    "mode": "REQUIRED",
+    "description": "Actual M5 sales (demand) that day"
+  },
+  {
+    "name": "sold_units",
+    "type": "INTEGER",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "lost_sales_units",
+    "type": "INTEGER",
+    "mode": "REQUIRED",
+    "description": "Demand not served because the shelf was empty"
+  },
+  {
+    "name": "on_hand_end",
+    "type": "INTEGER",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "on_order_units",
+    "type": "INTEGER",
+    "mode": "REQUIRED",
+    "description": "Open orders not yet received (incl. today's new order)"
+  },
+  {
+    "name": "inventory_position",
+    "type": "INTEGER",
+    "mode": "REQUIRED",
+    "description": "on_hand_end + on_order_units"
+  },
+  {
+    "name": "avg_daily_forecast",
+    "type": "FLOAT",
+    "mode": "REQUIRED",
+    "description": "Mean of the next 28 days' forecast"
+  },
+  {
+    "name": "days_of_cover",
+    "type": "FLOAT",
+    "mode": "NULLABLE",
+    "description": "on_hand_end / avg_daily_forecast"
+  },
+  {
+    "name": "is_stockout",
+    "type": "BOOLEAN",
+    "mode": "REQUIRED"
+  },
+  {
+    "name": "is_seeded",
+    "type": "BOOLEAN",
+    "mode": "REQUIRED",
+    "description": "TRUE on the first simulated day (stock seeded at 7 days of cover)"
+  },
+  {
+    "name": "_created_at",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED"
+  }
+]

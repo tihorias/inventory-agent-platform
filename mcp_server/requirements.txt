@@ -1,0 +1,9 @@
+# MCP server runtime (Cloud Run). Pinned where it matters for reproducibility.
+# (lightgbm is NOT needed here: forecasts are precomputed by Airflow, and the
+#  DQN runs in plain NumPy.)
+mcp==1.30.0
+numpy>=2.2,<3
+pandas>=2.2,<4
+google-cloud-bigquery==3.47.2
+db-dtypes==1.9.0
+pyarrow>=18

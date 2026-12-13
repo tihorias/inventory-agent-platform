@@ -22,3 +22,11 @@ GOLD_DAILY_SALES = Asset(
     # URI follows the Google provider's bigquery://project/dataset/table form.
     uri=f"bigquery://{PROJECT_ID or 'local-project'}/{DATASET_GOLD}/fct_daily_sales",
 )
+
+# Emitted by inventory_agent_pipeline after forecasts, the inventory
+# simulation and the DQN decisions for a day are written and checked. The
+# Day 3 retraining / drift DAGs and the dashboard cache refresh listen to it.
+INVENTORY_DECISIONS = Asset(
+    name="gold_reorder_recommendations",
+    uri=f"bigquery://{PROJECT_ID or 'local-project'}/{DATASET_GOLD}/reorder_recommendations",
+)

@@ -1,0 +1,95 @@
+{
+  "model_name": "inventory_optimization_dqn_v4",
+  "model_version": "v4b-seed3",
+  "training_episodes": 2000,
+  "state_size": 12,
+  "action_size": 7,
+  "state_features": [
+    "on_hand_cover_14d",
+    "pipeline_cover_28d",
+    "inventory_position_cover_28d",
+    "today_forecast_scaled",
+    "next_7d_forecast_scaled",
+    "next_14d_forecast_scaled",
+    "days_remaining_scaled",
+    "disruption_severity",
+    "domestic_lead_time_scaled",
+    "offshore_lead_time_scaled",
+    "domestic_reliability",
+    "offshore_reliability"
+  ],
+  "actions": {
+    "0": {
+      "supplier": null,
+      "quantity_days": 0,
+      "label": "Do nothing"
+    },
+    "1": {
+      "supplier": "domestic",
+      "quantity_days": 3,
+      "label": "Small domestic order"
+    },
+    "2": {
+      "supplier": "domestic",
+      "quantity_days": 7,
+      "label": "Medium domestic order"
+    },
+    "3": {
+      "supplier": "domestic",
+      "quantity_days": 14,
+      "label": "Large domestic order"
+    },
+    "4": {
+      "supplier": "offshore",
+      "quantity_days": 3,
+      "label": "Small offshore order"
+    },
+    "5": {
+      "supplier": "offshore",
+      "quantity_days": 7,
+      "label": "Medium offshore order"
+    },
+    "6": {
+      "supplier": "offshore",
+      "quantity_days": 14,
+      "label": "Large offshore order"
+    }
+  },
+  "layer_count": 3,
+  "hidden_layer_sizes": [
+    128,
+    128
+  ],
+  "suppliers": {
+    "domestic": {
+      "lead_time_mean": 3.0,
+      "reliability": 0.96,
+      "max_order_qty": 500
+    },
+    "offshore": {
+      "lead_time_mean": 18.0,
+      "reliability": 0.9,
+      "max_order_qty": 1200
+    }
+  },
+  "disruption_severity": {
+    "normal": 0.0,
+    "moderate": 0.5,
+    "severe": 1.0
+  },
+  "quantity_calculation": "ceil(average_daily_forecast * quantity_days), capped at supplier max_order_qty",
+  "normalization": {
+    "average_scale_floor": 1.0,
+    "on_hand_denominator_days": 14.0,
+    "pipeline_denominator_days": 28.0,
+    "inventory_position_denominator_days": 28.0,
+    "supplier_lead_time_denominator_days": 30.0
+  },
+  "lead_time_guard": {
+    "enabled": true,
+    "window_days": 5,
+    "safety_days": 2,
+    "block_late_offshore": true
+  },
+  "deployment_note": "Decision support only; no ERP/WMS integration or purchase-order execution."
+}
