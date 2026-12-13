@@ -19,6 +19,10 @@ from .mcp_client import load_tools
 from .prompts import BRIEFING_PROMPT
 
 
+# Keep whole tool outputs: the evals parse them as JSON.
+MAX_TOOL_OUTPUT = 50_000
+
+
 @dataclass
 class ToolCall:
     name: str
@@ -68,7 +72,7 @@ def _trajectory(messages) -> list[ToolCall]:
                 calls.append(ToolCall(
                     name=tc["name"], args=tc.get("args", {}),
                     error=bool(out is not None and getattr(out, "status", "") == "error"),
-                    output=_text(out.content)[:4000] if out is not None else "",
+                    output=_text(out.content)[:MAX_TOOL_OUTPUT] if out is not None else "",
                 ))
     return calls
 

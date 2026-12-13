@@ -100,7 +100,8 @@ def check_grounding(case: dict, result: AgentResult) -> list[str]:
             problems.append(f"no {g['tool']}.{g['path']} to ground against")
             continue
         text = str(value).lower()
-        variants = {text}
+        # "weekday_profile" may be written as "weekday profile" in prose.
+        variants = {text, text.replace("_", " ")}
         if isinstance(value, (int, float)):
             variants |= {f"{value:,}", str(int(value)) if float(value).is_integer() else text}
         if not any(re.search(rf"(?<![\d.]){re.escape(v)}(?![\d])", answer) for v in variants):
