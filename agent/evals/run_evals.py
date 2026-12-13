@@ -47,6 +47,9 @@ from inventory_agent.runner import AgentResult, ask  # noqa: E402
 
 CASES_FILE = Path(__file__).with_name("cases.json")
 PASS_SCORE = 4  # judge score out of 5
+# How much of each tool output the judge sees. Too little and it flags
+# true numbers as unsupported because it can't see them.
+JUDGE_TOOL_CHARS = 12_000
 
 
 # -----------------------------------------------------------------------------
@@ -129,7 +132,7 @@ QUESTION: {question}
 
 RUBRIC: {rubric}
 
-TOOL OUTPUTS (truncated):
+TOOL OUTPUTS:
 {tools}
 
 ANSWER:
@@ -142,7 +145,7 @@ def judge(case: dict, result: AgentResult, cfg: AgentConfig) -> Verdict:
 
     llm = ChatGoogleGenerativeAI(model=cfg.judge_model, vertexai=True, project=cfg.project,
                                  location=cfg.vertex_location, temperature=0)
-    tools = "\n".join(f"- {t.name}({json.dumps(t.args)}) -> {t.output[:1500]}" for t in result.tool_calls) or "(none)"
+    tools = "\n".join(f"- {t.name}({json.dumps(t.args)}) -> {t.output[:JUDGE_TOOL_CHARS]}" for t in result.tool_calls) or "(none)"
     prompt = JUDGE_PROMPT.format(question=case["question"], rubric=case["rubric"],
                                  tools=tools, answer=result.answer)
     return llm.with_structured_output(Verdict).invoke(prompt)
