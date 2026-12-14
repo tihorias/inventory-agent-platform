@@ -55,6 +55,11 @@ locals {
     drift_metrics         = { partition_field = "as_of_date" }   # WAPE ratio + PSI, with status
     stream_reconciliation = { partition_field = "m5_date" }      # POS stream vs daily batch
     policy_experiments    = { partition_field = "run_at" }       # offline A/B replays of policy rules
+
+    # Day 4: replay cursor and Airflow run history (for the dashboard)
+    replay_log    = { partition_field = "assigned_at" } # which M5 day each daily run processes
+    pipeline_runs = { partition_field = "start_time" }  # one row per finished DAG run
+    task_runs     = { partition_field = "start_time" }  # one row per finished task
   }
   ops_env_tables = {
     for pair in setproduct(var.environments, keys(local.ops_tables)) :

@@ -11,7 +11,7 @@ EXPECTED_TOOLS = {
     "get_platform_status", "list_stores", "search_items", "get_sales_history",
     "get_inventory_status", "get_demand_forecast", "recommend_reorder",
     "list_reorder_alerts", "get_store_performance", "get_data_quality", "get_model_info",
-    "get_model_status", "get_live_sales",
+    "get_model_status", "get_live_sales", "get_pipeline_runs",
 }
 
 
@@ -105,3 +105,18 @@ def test_live_sales_totals_and_filters():
 def test_recommend_reports_overdue_orders():
     out = call("recommend_reorder", store_id="CA_1", item_id="FOODS_3_090")
     assert "overdue_on_order" in out["inputs"]
+
+
+def test_pipeline_runs_summarise_failures():
+    out = call("get_pipeline_runs", days=7)
+    assert out["summary"]["daily_batch_pipeline"]["failed"] == 1
+    assert out["failed_runs"][0]["failed_tasks"] == "spark_quality_gate"
+    only = call("get_pipeline_runs", dag_id="inventory_agent_pipeline")
+    assert set(only["summary"]) == {"inventory_agent_pipeline"}
+
+
+def test_alerts_explain_themselves():
+    out = call("list_reorder_alerts", limit=5)
+    a = out["alerts"][0]
+    for field in ("network_action", "overstock_rule", "overdue_units", "next_expected_arrival", "guard_reasons"):
+        assert field in a

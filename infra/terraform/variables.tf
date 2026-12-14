@@ -42,3 +42,15 @@ variable "streaming_env" {
   type        = string
   default     = "dev"
 }
+
+variable "github_repo" {
+  description = "GitHub repository allowed to deploy through Workload Identity Federation (owner/name)."
+  type        = string
+  default     = "tihorias/inventory-agent-platform"
+}
+
+variable "pipeline_env" {
+  description = "Environment the pipelines actually run in (the lake's silver files belong to it)."
+  type        = string
+  default     = "dev"
+}

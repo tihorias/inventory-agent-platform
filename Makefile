@@ -9,11 +9,8 @@ TF      := terraform -chdir=infra/terraform
 COMPOSE := docker compose
 SA      := airflow-runner@$(GCP_PROJECT_ID).iam.gserviceaccount.com
 
-# Backfill window: 30 days by default. Each day runs two Spark batches, so
-# a 30-day backfill takes a few hours. Override on the command line,
-# e.g. make backfill FROM=2026-10-10 TO=2026-12-08 for 60 days.
-FROM ?= 2026-11-09
-TO   ?= 2026-12-08
+# How many days `make advance` processes.
+DAYS ?= 1
 
 .PHONY: help
 help: ## List all commands
@@ -25,7 +22,8 @@ tf-init: ## terraform init
 
 # Day 3 settings come from .env (see .env.example).
 ALERT_EMAIL       ?=
-TF_VARS := -var="project_id=$(GCP_PROJECT_ID)" -var="alert_email=$(ALERT_EMAIL)"
+GITHUB_REPO       ?= tihorias/inventory-agent-platform
+TF_VARS := -var="project_id=$(GCP_PROJECT_ID)" -var="alert_email=$(ALERT_EMAIL)" -var="github_repo=$(GITHUB_REPO)"
 
 tf-plan: ## Preview infrastructure changes
 	$(TF) plan $(TF_VARS)
@@ -54,12 +52,15 @@ logs: ## Follow scheduler logs
 unpause: ## Unpause the batch DAG
 	$(COMPOSE) run --rm airflow-cli "airflow dags unpause daily_batch_pipeline"
 
-backfill: ## Load history: one run per day from FROM to TO, in order
-	$(COMPOSE) run --rm airflow-cli "airflow backfill create --dag-id daily_batch_pipeline --from-date $(FROM) --to-date $(TO) --max-active-runs 1"
+runs-import: ## Copy all past DAG runs into BigQuery for the dashboard's Pipeline runs page (once)
+	$(COMPOSE) run --rm airflow-cli "python /opt/airflow/plugins/run_history.py --import-all"
+
+advance: ## Process the next DAYS replay days now (default 1), one run after another
+	$(COMPOSE) run --rm airflow-cli "for i in \$$(seq $(DAYS)); do airflow dags trigger daily_batch_pipeline; sleep 2; done"
 
 # --- Quality -----------------------------------------------------------------
 test: ## DAG integrity + date mapping tests (inside the Airflow image)
-	$(COMPOSE) run --rm airflow-cli "pytest /opt/airflow/tests/test_dag_integrity.py /opt/airflow/tests/test_replay.py -q"
+	$(COMPOSE) run --rm airflow-cli "pytest /opt/airflow/tests/test_dag_integrity.py /opt/airflow/tests/test_replay.py /opt/airflow/tests/test_run_history.py -q"
 
 test-spark: ## PySpark unit tests on your laptop (needs Java 17+, requirements-dev.txt)
 	pytest tests/spark tests/test_replay.py -q
@@ -74,18 +75,21 @@ spark-logs: ## Show the driver output of a batch: make spark-logs BATCH=<batch-i
 # Day 2: ML, MCP server, agent
 # =============================================================================
 MCP_SERVICE := inventory-mcp
+DASH_SERVICE := inventory-dashboard
 REGISTRY    := $(GCP_REGION)-docker.pkg.dev/$(GCP_PROJECT_ID)/containers
 MODELS_BUCKET ?= $(GCP_PROJECT_ID)-models
 TRUST_OVERDUE_ORDERS ?= false
+GAP_RULE ?= false
 MCP_IMAGE   := $(REGISTRY)/$(MCP_SERVICE):$(shell git rev-parse --short HEAD 2>/dev/null || date +%Y%m%d%H%M)
+DASH_IMAGE  := $(REGISTRY)/$(DASH_SERVICE):$(shell git rev-parse --short HEAD 2>/dev/null || date +%Y%m%d%H%M)
 PY          := .venv/bin/python
 AGENT_PATH  := PYTHONPATH=ml:agent:.
 
 ml-setup: ## Install ML/MCP/agent packages into .venv (once)
-	$(PY) -m pip install -r agent/requirements.txt pytest pytest-asyncio
+	$(PY) -m pip install -r agent/requirements.txt -r dashboard/requirements.txt pytest pytest-asyncio
 
-test-ml: ## Unit tests: forecaster, DQN policy, inventory sim, training, MCP tools, agent, evals, streaming
-	PYTHONPATH=. $(PY) -m pytest tests/ml tests/mcp tests/agent tests/test_streaming_events.py -q -p no:cacheprovider
+test-ml: ## Unit tests: forecaster, DQN, inventory sim, training, MCP tools, agent, evals, streaming, dashboard
+	PYTHONPATH=.:agent $(PY) -m pytest tests/ml tests/mcp tests/agent tests/test_streaming_events.py tests/dashboard -q -p no:cacheprovider
 
 mcp-fake: ## Run the MCP server locally with in-memory fake data (http://localhost:8080/mcp)
 	$(AGENT_PATH) $(PY) -m mcp_server.server --fake
@@ -98,7 +102,7 @@ mcp-deploy: ## Build the MCP image (amd64), push it, deploy to Cloud Run (privat
 	gcloud run deploy $(MCP_SERVICE) --image $(MCP_IMAGE) --region $(GCP_REGION) \
 	  --service-account mcp-server@$(GCP_PROJECT_ID).iam.gserviceaccount.com \
 	  --no-allow-unauthenticated --memory 1Gi --cpu 1 --min-instances 0 --max-instances 3 \
-	  --set-env-vars GCP_PROJECT_ID=$(GCP_PROJECT_ID),PIPELINE_ENV=$(PIPELINE_ENV),BQ_LOCATION=$(BQ_LOCATION),MODELS_BUCKET=$(MODELS_BUCKET),TRUST_OVERDUE_ORDERS=$(TRUST_OVERDUE_ORDERS)
+	  --set-env-vars GCP_PROJECT_ID=$(GCP_PROJECT_ID),PIPELINE_ENV=$(PIPELINE_ENV),BQ_LOCATION=$(BQ_LOCATION),MODELS_BUCKET=$(MODELS_BUCKET),TRUST_OVERDUE_ORDERS=$(TRUST_OVERDUE_ORDERS),GAP_RULE=$(GAP_RULE)
 	for sa in airflow-runner dashboard; do \
 	  gcloud run services add-iam-policy-binding $(MCP_SERVICE) --region $(GCP_REGION) \
 	    --member serviceAccount:$$sa@$(GCP_PROJECT_ID).iam.gserviceaccount.com --role roles/run.invoker --quiet >/dev/null; \
@@ -149,8 +153,12 @@ train: ## Run champion/challenger training now (DAG demand_model_training)
 monitoring-unpause: ## Turn on daily accuracy + drift monitoring (DAG model_monitoring)
 	$(COMPOSE) run --rm airflow-cli "airflow dags unpause model_monitoring"
 
-compare-guard: ## A/B replay: trusting vs not trusting overdue orders (last 14 simulated days)
+compare-guard: ## A/B replay of the guard rules: trust/distrust late orders, + gap rule (last 14 simulated days)
 	$(PY) scripts/compare_guard.py --project $(GCP_PROJECT_ID) --env $(PIPELINE_ENV) --write-bq
+
+empty-shelf-check: ## Last 14 days: empty shelves with nothing ordered, and which rule decided it
+	sed -e 's/$${GCP_PROJECT_ID}/$(GCP_PROJECT_ID)/g' -e 's/$${PIPELINE_ENV}/$(PIPELINE_ENV)/g' scripts/sql/empty_shelf_check.sql \
+	  | bq query --project_id=$(GCP_PROJECT_ID) --location=$(BQ_LOCATION) --use_legacy_sql=false --format=pretty
 
 stream: ## Stream "today" (or DATE=YYYY-MM-DD) to Pub/Sub over MINUTES minutes
 	$(PY) -m streaming.pos_simulator --project $(GCP_PROJECT_ID) --env $(PIPELINE_ENV) --minutes $(MINUTES) $(if $(DATE),--date $(DATE),)
@@ -165,4 +173,39 @@ stream-job-run: ## Run the simulator job in the cloud
 	gcloud run jobs execute pos-simulator --region $(GCP_REGION)
 
 dlq-peek: ## Show messages that ended up in the dead-letter topic
-	gcloud pubsub subscriptions pull sale-events-dlq-inspect --limit 5
+	gcloud pubsub subscriptions pull sale-events-dlq-inspect --limit 5   # no --auto-ack: messages stay for later inspection
+
+# =============================================================================
+# Day 4: dashboard, Firebase Hosting, run history
+# =============================================================================
+SITE ?=
+
+dashboard-local: ## Dashboard on http://localhost:8090 with made-up data (DATA=bigquery for your real tables)
+	cd dashboard && DASHBOARD_DATA=$(or $(DATA),fake) MCP_SERVER_URL=$(or $(MCP),fake) PORT=8090 \
+	  PYTHONPATH=.:../agent ../$(PY) app.py
+
+dashboard-deploy: ## Build + push the dashboard image, deploy it to Cloud Run (public, read-only)
+	docker buildx build --platform linux/amd64 -f dashboard/Dockerfile -t $(DASH_IMAGE) --push .
+	gcloud run deploy $(DASH_SERVICE) --image $(DASH_IMAGE) --region $(GCP_REGION) \
+	  --service-account dashboard@$(GCP_PROJECT_ID).iam.gserviceaccount.com \
+	  --allow-unauthenticated --memory 1Gi --cpu 1 --min-instances 0 --max-instances 2 --concurrency 20 --timeout 120 \
+	  --set-env-vars GCP_PROJECT_ID=$(GCP_PROJECT_ID),PIPELINE_ENV=$(PIPELINE_ENV),BQ_LOCATION=$(BQ_LOCATION),DEMO_VIDEO_URL=$(DEMO_VIDEO_URL),MCP_SERVER_URL=$$(gcloud run services describe $(MCP_SERVICE) --region $(GCP_REGION) --format='value(status.url)')/mcp
+	@echo "Dashboard: $$(gcloud run services describe $(DASH_SERVICE) --region $(GCP_REGION) --format='value(status.url)')"
+
+firebase-deploy: ## Put Firebase Hosting in front of the dashboard (SITE=my-name for my-name.web.app)
+	cd dashboard/firebase && printf '{\n  "projects": {\n    "default": "%s"\n  }\n}\n' "$(GCP_PROJECT_ID)" > .firebaserc && \
+	python3 -c "import json,sys; c=json.load(open('firebase.json')); r=c['hosting']['rewrites'][0]['run']; r['serviceId']='$(DASH_SERVICE)'; r['region']='$(GCP_REGION)'; c['hosting'].pop('site',None); c['hosting'].update({'site':'$(SITE)'} if '$(SITE)' else {}); json.dump(c,open('firebase.json','w'),indent=2)" && \
+	(npx -y firebase-tools@latest projects:addfirebase $(GCP_PROJECT_ID) >/dev/null 2>&1 || true) && \
+	$(if $(SITE),(npx -y firebase-tools@latest hosting:sites:get $(SITE) --project $(GCP_PROJECT_ID) >/dev/null 2>&1 || npx -y firebase-tools@latest hosting:sites:create $(SITE) --project $(GCP_PROJECT_ID)) &&,) \
+	npx -y firebase-tools@latest deploy --only hosting --project $(GCP_PROJECT_ID)
+	@echo "Live at https://$(or $(SITE),$(GCP_PROJECT_ID)).web.app"
+
+BUDGET ?= 15
+budget: ## Email alerts at 50/90/100% of a monthly budget (BILLING=your billing account id, BUDGET=15)
+	@test -n "$(BILLING)" || (echo "Set BILLING=XXXXXX-XXXXXX-XXXXXX (gcloud billing accounts list)"; exit 1)
+	@# The amount must be in the billing account's own currency (CAD for a Canadian account),
+	@# otherwise the API answers INVALID_ARGUMENT. Read it from the account.
+	cur=$$(gcloud billing accounts describe $(BILLING) --format='value(currencyCode)'); \
+	gcloud billing budgets create --billing-account=$(BILLING) --display-name="inventory-agent-platform" \
+	  --budget-amount=$(BUDGET)$${cur:-USD} --filter-projects=projects/$(GCP_PROJECT_ID) \
+	  --threshold-rule=percent=0.5 --threshold-rule=percent=0.9 --threshold-rule=percent=1.0

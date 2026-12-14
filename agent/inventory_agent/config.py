@@ -18,7 +18,6 @@ class AgentConfig:
     vertex_location: str = field(default_factory=lambda: os.environ.get("VERTEX_LOCATION", "global"))
     model: str = field(default_factory=lambda: os.environ.get("GEMINI_MODEL", "gemini-3.8-flash"))
     judge_model: str = field(default_factory=lambda: os.environ.get("JUDGE_MODEL", "gemini-3.8-flash"))
-    temperature: float = 0.0          # deterministic-ish answers: easier to evaluate
     max_tool_calls: int = 8           # hard budget per question (cost + loop protection)
     recursion_limit: int = 24         # LangGraph super-step limit, a second safety net
     python: str = field(default_factory=lambda: os.environ.get("AGENT_PYTHON", "python"))

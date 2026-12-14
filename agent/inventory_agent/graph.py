@@ -43,12 +43,13 @@ class AgentState(TypedDict):
 
 
 def build_llm(cfg: AgentConfig):
-    """Gemini on Vertex AI (authenticates with the caller's service account)."""
+    """Gemini on Vertex AI (authenticates with the caller's service account).
+
+    No temperature: Gemini 3.x Flash uses fixed sampling settings and ignores it."""
     from langchain_google_genai import ChatGoogleGenerativeAI
 
     return ChatGoogleGenerativeAI(model=cfg.model, vertexai=True, project=cfg.project,
-                                  location=cfg.vertex_location, temperature=cfg.temperature,
-                                  max_retries=2)
+                                  location=cfg.vertex_location, max_retries=2)
 
 
 def _guardrail(state: AgentState) -> dict:

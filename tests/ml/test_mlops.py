@@ -112,3 +112,16 @@ def test_catch_up_pushes_only_the_newest_day(monkeypatch):
     assert pushed == [date(2016, 3, 14)]
     assert {day for (table, day) in wh.partitions if table == "drift_metrics"} == {
         date(2016, 3, 12), date(2016, 3, 13), date(2016, 3, 14)}
+
+
+@pytest.mark.parametrize("status, age, expected", [
+    ("OK", None, "stale"),        # never trained
+    ("OK", 2.0, None),            # fresh model, no drift
+    ("ALERT", 1.0, None),         # drift, but inside the 3-day cooldown
+    ("ALERT", 3.5, "drift"),      # drift after the cooldown
+    ("WARN", 6.9, None),          # WARN alone never retrains
+    ("OK", 7.0, "stale"),         # a week old: the "weekly" retrain
+    ("ALERT", 9.0, "drift"),      # drift wins as the reason when both apply
+])
+def test_retraining_reason(status, age, expected):
+    assert mlops.retraining_reason(status, age) == expected

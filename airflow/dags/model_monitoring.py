@@ -14,9 +14,10 @@ newly completed business day it measures:
                       -> ops.drift_metrics, and Cloud Monitoring custom
                          metrics that an alert policy (Terraform) emails on
 
-    monitor ──> maybe_trigger_retraining  (Asset MODEL_DRIFT on ALERT, with a
-                                           3-day cooldown so one bad week
-                                           doesn't retrain every night)
+    monitor ──> maybe_trigger_retraining  (Asset MODEL_DRIFT when retraining is due:
+                                           a drift ALERT with a 3-day cooldown so
+                                           one bad week doesn't retrain every night,
+                                           or the model is 7+ days old)
 """
 
 from __future__ import annotations
@@ -71,18 +72,19 @@ def model_monitoring():
         logging.basicConfig(level=logging.INFO)
         os.environ.setdefault("CONTRACTS_DIR", cfg["contracts_dir"])
         sys.path.insert(0, cfg["ml_code_dir"])
-        from inventory_ml.mlops import monitor_days, recently_trained
+        from inventory_ml.mlops import days_since_training, monitor_days, retraining_reason
 
         result = monitor_days(cfg, days)
-        result["cooldown"] = recently_trained(cfg)
+        result["days_since_training"] = days_since_training(cfg)
+        result["retrain"] = retraining_reason(result["status"], result["days_since_training"])
         return result
 
     @task(outlets=[MODEL_DRIFT])
     def maybe_trigger_retraining(result: dict) -> None:
-        if result["status"] != "ALERT":
-            raise AirflowSkipException(f"Drift status {result['status']}: no retraining needed")
-        if result["cooldown"]:
-            raise AirflowSkipException("Drift ALERT, but a model was evaluated in the last 3 days")
+        if not result.get("retrain"):
+            raise AirflowSkipException(
+                f"Drift status {result['status']}, last training {result.get('days_since_training')} days ago: "
+                "no retraining needed")
         get_current_context()["outlet_events"][MODEL_DRIFT].extra = result
 
     maybe_trigger_retraining(monitor(ml_config(), resolve_days()))

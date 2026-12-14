@@ -41,6 +41,7 @@ x-airflow-common: &airflow-common
     CONTRACTS_DIR: /opt/airflow/spark/pipeline_lib/contracts
   volumes:
     - ./airflow/dags:/opt/airflow/dags
+    - ./airflow/plugins:/opt/airflow/plugins   # Day 4: run-history listener
     - ./spark:/opt/airflow/spark
     - ./ml:/opt/airflow/ml          # Day 2: forecasting + DQN + inventory simulation
     - ./agent:/opt/airflow/agent    # Day 2: LangGraph agent (daily briefing)

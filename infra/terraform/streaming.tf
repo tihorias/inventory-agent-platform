@@ -111,13 +111,15 @@ resource "google_bigquery_table" "live_sales" {
     use_legacy_sql = false
     query          = <<-SQL
       SELECT
-        DATE(SAFE.PARSE_TIMESTAMP('%Y-%m-%dT%H:%M:%S', event_ts)) AS sale_date,
+        DATE(SAFE.PARSE_DATETIME('%Y-%m-%dT%H:%M:%S', event_ts)) AS sale_date,
         store_id,
         item_id,
         SUM(units) AS units,
         COUNT(*) AS transactions,
         ROUND(SUM(units * unit_price), 2) AS revenue,
-        MAX(SAFE.PARSE_TIMESTAMP('%Y-%m-%dT%H:%M:%S', event_ts)) AS last_sale_ts,
+        -- Store clock, not UTC: POS terminals stamp local time. DATETIME has no
+        -- time zone, so nobody (person or agent) mistakes it for UTC.
+        MAX(SAFE.PARSE_DATETIME('%Y-%m-%dT%H:%M:%S', event_ts)) AS last_sale_local,
         MAX(publish_time) AS last_received_at
       FROM (
         SELECT * FROM `${var.project_id}.${google_bigquery_table.sale_events_stream.dataset_id}.sale_events_stream`
@@ -136,6 +138,49 @@ resource "google_bigquery_dataset_access" "live_sales_authorized" {
     dataset_id = google_bigquery_table.live_sales.dataset_id
     table_id   = google_bigquery_table.live_sales.table_id
   }
+}
+
+# Day 4: per-minute stream health for the dashboard (events received, unique
+# events, so duplicates = events - unique). Also an authorized view, so the
+# dashboard still needs no access to bronze.
+resource "google_bigquery_table" "stream_minutely" {
+  dataset_id          = google_bigquery_dataset.layer["${var.streaming_env}_gold"].dataset_id
+  table_id            = "stream_minutely"
+  deletion_protection = false
+  description         = "POS stream health per minute (last 7 days): events received and unique event ids"
+
+  view {
+    use_legacy_sql = false
+    query          = <<-SQL
+      SELECT
+        TIMESTAMP_TRUNC(publish_time, MINUTE) AS minute,
+        COUNT(*) AS events,
+        COUNT(DISTINCT event_id) AS unique_events,
+        COUNT(DISTINCT store_id) AS stores
+      FROM `${var.project_id}.${google_bigquery_table.sale_events_stream.dataset_id}.sale_events_stream`
+      WHERE publish_time >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 7 DAY)
+      GROUP BY minute
+    SQL
+  }
+}
+
+resource "google_bigquery_dataset_access" "stream_minutely_authorized" {
+  dataset_id = google_bigquery_dataset.layer[local.stream_ds].dataset_id
+  view {
+    project_id = var.project_id
+    dataset_id = google_bigquery_table.stream_minutely.dataset_id
+    table_id   = google_bigquery_table.stream_minutely.table_id
+  }
+  # Dataset access entries are edited one at a time; don't race live_sales'.
+  depends_on = [google_bigquery_dataset_access.live_sales_authorized]
+}
+
+# The dashboard reads one Pub/Sub metric: messages waiting in the dead-letter
+# subscription (a read-only role, no data access).
+resource "google_project_iam_member" "dashboard_monitoring" {
+  project = var.project_id
+  role    = "roles/monitoring.viewer"
+  member  = "serviceAccount:${google_service_account.dashboard.email}"
 }
 
 # The simulator as a Cloud Run Job runs as its own account: publish only.

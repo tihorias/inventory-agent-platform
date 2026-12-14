@@ -4,8 +4,10 @@ demand_model_training
 
 Champion / challenger retraining for the LightGBM demand model.
 
-Runs every Monday 06:00 UTC, AND immediately when model_monitoring raises a
-drift alert or a historical load finishes (Airflow AssetOrTimeSchedule).
+Runs when model_monitoring says retraining is due (a drift ALERT, or the
+model is a week old) or when a historical load finishes (Asset-triggered).
+There's no fixed Monday schedule: Airflow runs on a laptop that's often off
+at night, so "weekly" is decided by the model's age instead (Day 4).
 
     bootstrap_registry ─> train_challenger ─┐
                      └──> (cutoff) ─────────┴─> evaluate_champion ─> decide_and_register ─> publish_champion
@@ -30,8 +32,6 @@ from datetime import timedelta
 
 import pendulum
 from airflow.sdk import dag, get_current_context, task
-from airflow.timetables.assets import AssetOrTimeSchedule
-from airflow.timetables.trigger import CronTriggerTimetable
 
 try:
     from airflow.sdk.exceptions import AirflowSkipException
@@ -44,10 +44,7 @@ from common.settings import MAX_ABS_BIAS, MIN_IMPROVEMENT, MLOPS_PYTHON, ml_conf
 
 @dag(
     dag_id="demand_model_training",
-    schedule=AssetOrTimeSchedule(
-        timetable=CronTriggerTimetable("0 6 * * 1", timezone="UTC"),
-        assets=(MODEL_DRIFT | GOLD_HISTORY),
-    ),
+    schedule=(MODEL_DRIFT | GOLD_HISTORY),
     start_date=pendulum.datetime(2026, 12, 1, tz="UTC"),
     catchup=False,
     max_active_runs=1,

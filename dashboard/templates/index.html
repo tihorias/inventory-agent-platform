@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Inventory Agent Platform</title>
+  <meta name="description" content="Airflow, Spark on Dataproc, BigQuery, a DQN replenishment policy and a LangGraph agent over MCP, on Google Cloud. By {{ author }}.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%232a78d6'/><path d='M8 12l8-4 8 4v9l-8 4-8-4z' fill='none' stroke='white' stroke-width='2'/><path d='M8 12l8 4 8-4M16 16v9' fill='none' stroke='white' stroke-width='2'/></svg>">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css', v=v) }}">
+  <script src="{{ url_for('static', filename='vendor/plotly.min.js', v=v) }}" defer></script>
+  <script src="{{ url_for('static', filename='js/app.js', v=v) }}" defer></script>
+</head>
+<body data-agent="{{ 'on' if agent_enabled else 'off' }}" data-mermaid="{{ url_for('static', filename='vendor/mermaid.min.js', v=v) }}">
+<header class="topbar">
+  <a class="brand" id="brand-home" href="#view=overview" title="Back to Overview">
+    <span class="logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/></svg>
+    </span>
+    <div>
+      <div class="brand-title">Inventory Agent Platform</div>
+      <div class="brand-sub">Airflow · Spark · BigQuery · DQN · LangGraph + MCP</div>
+    </div>
+  </a>
+  <nav class="nav" role="tablist">
+    <button class="nav-btn active" data-view="overview" role="tab">Overview</button>
+    <button class="nav-btn" data-view="product" role="tab">Product</button>
+    <button class="nav-btn" data-view="models" role="tab">Models</button>
+    <button class="nav-btn" data-view="runs" role="tab">Pipeline runs</button>
+    <button class="nav-btn" data-view="about" role="tab">How it works</button>
+  </nav>
+  <div class="status">
+    <span class="pill" id="asof-pill" title="The latest replayed M5 business day in BigQuery">Loading…</span>
+    <span class="pill {{ 'pill-ok' if agent_enabled else 'pill-off' }}" title="{{ 'The LangGraph agent and the MCP server are connected' if agent_enabled else 'Set MCP_SERVER_URL to connect the agent' }}">
+      <span class="dot"></span>Agent {{ 'connected' if agent_enabled else 'off' }}
+    </span>
+  </div>
+</header>
+
+<!-- ======================================================= OVERVIEW -->
+<main class="view active" id="view-overview">
+  <section class="content wide">
+    <div class="hero">
+      <div class="hero-main">
+        <div class="eyebrow" id="o-eyebrow">Replayed business day</div>
+        <h1 id="o-title">Loading…</h1>
+        <p class="hero-p">On each daily run, Apache Airflow replays one business day of Walmart's publicly available M5 sales data through the platform. PySpark on Dataproc builds the curated gold tables, a LightGBM model forecasts demand 28 days ahead, and a deep Q-network (DQN) recommends replenishment orders for every store and item.</p>
+        <div class="hero-chips" id="o-chips"></div>
+      </div>
+      <div class="hero-side" id="o-side"></div>
+    </div>
+    <div class="alert" id="o-error" hidden></div>
+    <div class="kpis" id="o-kpis"></div>
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head"><h2>Daily agent briefing</h2><span class="muted" id="o-briefing-meta"></span></div>
+        <div id="o-briefing" class="briefing"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Live sales (POS stream)</h2><span class="muted" id="o-live-meta"></span></div>
+        <div id="o-live"></div>
+        <p class="caption">Point-of-sale events go Pub/Sub → BigQuery subscription → <code>gold.live_sales</code> (duplicates removed by event id). The daily batch then replaces them with the official file and reconciles the two.</p>
+      </div>
+    </div>
+    <div class="card"><div class="chart" id="c-o-sales"></div><p class="caption">Daily revenue per store (gold <code>agg_daily_store_sales</code>). Dots mark event days (holidays, sports finals) from the M5 calendar.</p></div>
+    <div class="grid-2">
+      <div class="card"><div class="chart" id="c-o-fill"></div><p class="caption">Share of demand served from stock in the inventory simulation. Lost sales happen when the shelf is empty.</p></div>
+      <div class="card"><div class="chart" id="c-o-orders"></div><p class="caption">Orders placed by the policy each day, by supplier. Domestic orders arrive in about 3 days; offshore orders take about 18 days but cost less.</p></div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Items requiring replenishment</h2><span class="muted">Sorted by lowest days of cover · select a row to view the product</span></div>
+      <div class="table-wrap"><table id="t-alerts" class="clickable"></table></div>
+    </div>
+  </section>
+</main>
+
+<!-- ======================================================= PRODUCT -->
+<main class="view" id="view-product">
+  <aside class="panel">
+    <section class="panel-section">
+      <h3>Product</h3>
+      <label class="field">Store <select id="p-store"></select></label>
+      <input type="search" id="p-q" class="search" placeholder="Search item, e.g. FOODS_3_090">
+      <div class="list-meta" id="p-meta"></div>
+      <ul class="product-list tall" id="p-list" role="listbox" aria-label="Items"></ul>
+      <p class="hint">Sorted by average daily sales over the last 28 days.</p>
+    </section>
+  </aside>
+  <section class="content">
+    <div class="hero">
+      <div class="hero-main">
+        <div class="eyebrow" id="p-eyebrow">&nbsp;</div>
+        <h1 id="p-title">Select a product</h1>
+        <div class="hero-chips" id="p-chips"></div>
+      </div>
+      <div class="hero-side" id="p-side"></div>
+    </div>
+    <div class="loading" id="p-loading"><div class="spinner"></div><span>Loading from BigQuery…</span></div>
+    <div class="alert" id="p-error" hidden></div>
+    <div class="kpis" id="p-kpis"></div>
+    <div class="grid-2 ask-grid">
+      <div class="card reco" id="p-reco"></div>
+      <div class="card"><div class="chart" id="c-p-q"></div>
+        <p class="caption">The DQN's score for each of its 7 actions (higher is better). Grey bars indicate actions blocked by the lead-time guard or the overstock rule.</p></div>
+    </div>
+    <div class="card"><div class="chart" id="c-p-demand"></div><p class="caption" id="cap-p-demand"></p></div>
+    <div class="card"><div class="chart" id="c-p-stock"></div><p class="caption">Simulated end-of-day stock, units on order and lost sales (demand that could not be served from stock).</p></div>
+    <div class="card">
+      <div class="card-head"><h2>Recent decisions</h2><span class="muted">Highlighted rows indicate where a guard rule overrode the network's choice</span></div>
+      <div class="table-wrap"><table id="t-decisions"></table></div>
+    </div>
+  </section>
+</main>
+
+<!-- ======================================================= MODELS -->
+<main class="view" id="view-models">
+  <section class="content wide">
+    <div class="hero hero-slim">
+      <div class="hero-main">
+        <div class="eyebrow">MLOps</div>
+        <h1>Model performance and drift monitoring</h1>
+        <p class="hero-p">A challenger LightGBM model is trained when the current model is seven days old or a drift alert fires. It is promoted only if it outperforms the champion on the same 28-day holdout by at least 1% while keeping bias low. Every version is tracked in the Vertex AI Model Registry.</p>
+      </div>
+    </div>
+    <div class="kpis" id="m-kpis"></div>
+    <div class="card">
+      <div class="card-head"><h2>Champion vs. challenger</h2><span class="muted">ops.model_evaluations · newest first</span></div>
+      <div class="table-wrap"><table id="t-evals"></table></div>
+    </div>
+    <div class="grid-2">
+      <div class="card"><div class="chart" id="c-m-acc"></div><p class="caption">Live WAPE: total absolute error ÷ total units, for forecasts made 1–7, 8–14 and 15–28 days before each day. Item-level daily demand is noisy, so 50–60% is normal; it drops a lot when summed by week or store.</p></div>
+      <div class="card"><div class="chart" id="c-m-drift"></div><p class="caption">Drift checks against the champion's training data (PSI) and holdout (WAPE ratio). Dashed lines: WARN and ALERT thresholds.</p></div>
+    </div>
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head"><h2>Policy A/B evaluation</h2><span class="muted" id="m-exp-meta"></span></div>
+        <div class="table-wrap full"><table id="t-exp"></table></div>
+        <p class="caption">Each rule change is validated by replaying the same historical demand under every variant. Distrusting overdue offshore orders, then adding the gap rule (a small domestic order when the shelf will be empty before the next delivery), each reduced lost sales for a modest increase in stock.</p>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Agent evals</h2><span class="muted" id="m-eval-meta"></span></div>
+        <div class="table-wrap"><table id="t-agent-evals"></table></div>
+        <p class="caption">Each case checks which tools the agent called, that its numbers match the tool output, and an LLM judge's score. CI blocks a deploy below 85% or if any safety case fails.</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- ======================================================= PIPELINE RUNS -->
+<main class="view" id="view-runs">
+  <section class="content wide">
+    <div class="hero hero-slim">
+      <div class="hero-main">
+        <div class="eyebrow">Orchestration</div>
+        <h1>Pipeline execution history</h1>
+        <p class="hero-p">Apache Airflow runs locally to keep costs low, so a custom listener plugin writes every completed DAG run and task to BigQuery as it finishes. This page reads from that record, keeping the full orchestration history available online even when Airflow is offline.</p>
+      </div>
+    </div>
+    <div class="kpis" id="r-kpis"></div>
+    <div class="kpis" id="e-kpis"></div>
+    <div class="card">
+      <div class="card-head">
+        <h2>Run grid</h2>
+        <div class="controls">
+          <label>Pipeline <select id="r-dag"></select></label>
+          <label>Last <select id="r-days"><option value="7">7 days</option><option value="14" selected>14 days</option><option value="30">30 days</option></select></label>
+        </div>
+      </div>
+      <div class="legend-row"><span><i style="background:#1d7a46"></i>success</span><span><i style="background:#b42318"></i>failed</span><span><i style="background:#eda100"></i>upstream failed</span><span><i style="background:#c9ccd1"></i>skipped</span></div>
+      <div class="run-grid" id="r-grid"></div>
+      <p class="caption">One column per run and one row per task, mirroring the Airflow grid view. Select a column to view that run's timeline.</p>
+    </div>
+    <div class="card" id="r-detail-card" hidden><div class="chart" id="c-r-gantt"></div><p class="caption" id="cap-r-gantt"></p></div>
+    <div class="card">
+      <div class="card-head"><h2>Recent daily batch runs</h2><span class="muted">daily_batch_pipeline · gold rows loaded and Spark time per run</span></div>
+      <div class="table-wrap"><table id="t-batches"></table></div>
+      <p class="caption" id="cap-batches"></p>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <h2 id="q-title">Quality gate</h2>
+        <div class="controls"><label>Day <select id="q-day"></select></label><span class="muted" id="q-meta"></span></div>
+      </div>
+      <div class="grid-2 q-grid">
+        <div class="table-wrap"><table id="t-checks"></table></div>
+        <div><div class="chart" id="c-q-heat"></div><p class="caption">Every check (row) on every replayed day (column): green passed, red failed. The 14 Spark checks run before anything is published; the 7 <code>agent_</code> checks run on the forecast and decision tables afterwards. A re-run replaces the day's results.</p></div>
+      </div>
+    </div>
+    <div class="grid-2">
+      <div class="card"><div class="chart" id="c-r-dur"></div><p class="caption">Minutes per run. The daily batch is mostly two Spark batches on Dataproc Serverless (startup included).</p></div>
+      <div class="card">
+        <div class="card-head"><h2>Replayed business days</h2><span class="muted">Processing outcome for each M5 business day</span></div>
+        <div class="table-wrap"><table id="t-days"></table></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Warehouse tables</h2><span class="muted" id="w-meta">BigQuery metadata (__TABLES__ and INFORMATION_SCHEMA)</span></div>
+      <div class="table-wrap"><table id="t-tables"></table></div>
+      <p class="caption">Rows, storage, partitioning and clustering for every silver, gold and ops table. Silver is Parquet in the lake, read through BigLake tables (no copy in BigQuery). Date-partitioned tables are written one partition per day; tables not updated for more than 3 days are flagged.</p>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Lineage</h2><span class="muted">Which task writes each table</span></div>
+      <div class="er" id="lineage"><div class="loading on"><div class="spinner"></div><span>Drawing…</span></div></div>
+      <p class="caption">Cylinders are tables (bronze → silver → gold → ops), rounded boxes are Airflow tasks and Spark jobs. Dashed: the streaming path and the run-history listener.</p>
+    </div>
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head"><h2>Streaming health</h2><span class="muted" id="s-meta">Pub/Sub sale-events → BigQuery subscription</span></div>
+        <div class="live-grid" id="s-stats"></div>
+        <div class="chart" id="c-s-min"></div>
+        <div class="table-wrap full"><table id="t-recon"></table></div>
+        <p class="caption">Events per minute during the last streaming session, duplicates (re-delivered events with the same id) and messages in the dead-letter topic. The table compares the stream with the official daily file for the same day, per store.</p>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Agent eval breakdown</h2><span class="muted" id="ev-meta"></span></div>
+        <div id="ev-bars"></div>
+        <div class="live-grid" id="ev-stats" style="margin-top:12px"></div>
+        <p class="caption">From the last eval run stored in BigQuery (<code>make eval-live</code>). Right tools: the agent called the tools each case requires, with the right arguments. Judge: an LLM grades the answer against a rubric and the tool outputs.</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- ======================================================= HOW IT WORKS -->
+<main class="view" id="view-about">
+  <section class="content wide">
+    <div class="hero hero-slim">
+      <div class="hero-main">
+        <div class="eyebrow">How it works</div>
+        <h1>Platform architecture: from raw sales data to explainable replenishment decisions</h1>
+        <p class="hero-p">A batch and streaming data platform built on Google Cloud. Apache Airflow orchestrates the workflows, PySpark builds a star schema in BigQuery, a demand forecast and a reinforcement-learning policy drive replenishment, and a Gemini-powered agent answers questions through MCP tools.</p>
+      </div>
+    </div>
+    <div class="toggle-row">
+      <label class="toggle"><input type="checkbox" id="tg-arch"><span></span>Show detailed architecture</label>
+      <label class="toggle"><input type="checkbox" id="tg-er"><span></span>Show data model</label>
+    </div>
+
+    <!-- default: the flowchart -->
+    <div class="card flowchart" id="flowchart">
+      <div class="fc-side"><b>Airflow 3</b><span>5 DAGs · Asset-triggered · Docker on a laptop</span></div>
+      <div class="fc-body">
+        <div class="fc-lane">
+          <div class="fc-label">Sources</div>
+          <div class="fc-node"><b>M5 sales archive</b><span>Kaggle M5 · Parquet in GCS</span><p>One business day of Walmart sales is released per run.</p></div>
+          <div class="fc-node"><b>Weather</b><span>Open-Meteo API · Los Angeles</span><p>Daily max temperature and rain for the day.</p></div>
+          <div class="fc-node stream"><b>POS simulator</b><span>Pub/Sub · Avro schema</span><p>Today's sales as individual transactions, with duplicates.</p></div>
+        </div>
+        <div class="fc-down"></div>
+        <div class="fc-lane">
+          <div class="fc-label">Ingest + transform</div>
+          <div class="fc-node"><b>Bronze</b><span>GCS + BigQuery · raw copies</span><p>Exactly what was received, so any day can be rebuilt.</p></div>
+          <div class="fc-to"></div>
+          <div class="fc-node"><b>Spark transform</b><span>PySpark 4 · Dataproc Serverless</span><p>Clean, conform to data contracts, build silver Parquet and gold.</p></div>
+          <div class="fc-to"></div>
+          <div class="fc-node"><b>Quality gate</b><span>Spark · 14 checks → ops.dq_results</span><p>Nothing downstream runs unless every check passes.</p></div>
+          <div class="fc-node stream"><b>BigQuery subscription</b><span>Pub/Sub → bronze · dead-letter topic</span><p>No code to run; bad messages are kept aside.</p></div>
+        </div>
+        <div class="fc-down"></div>
+        <div class="fc-lane">
+          <div class="fc-label">Gold</div>
+          <div class="fc-node wide"><b>Star schema in BigQuery</b><span>fct_daily_sales · 4 dimensions · partitioned + clustered · dev and prod datasets</span><p>Each run replaces exactly one date partition, so re-runs are always safe.</p></div>
+          <div class="fc-node stream"><b>live_sales view</b><span>BigQuery · dedup by event_id</span><p>Today so far, until the nightly batch lands.</p></div>
+        </div>
+        <div class="fc-down"></div>
+        <div class="fc-lane">
+          <div class="fc-label">Decide</div>
+          <div class="fc-node"><b>Demand forecast</b><span>LightGBM (champion) · 28 days</span><p>Per item, the method with the best back-test wins.</p></div>
+          <div class="fc-to"></div>
+          <div class="fc-node"><b>DQN policy</b><span>NumPy · 12→128→128→7</span><p>Scores 7 order actions from stock, orders and the forecast.</p></div>
+          <div class="fc-to"></div>
+          <div class="fc-node"><b>Guards</b><span>Lead-time guard · overstock rule · gap rule</span><p>Blocks orders that cannot arrive in time or would overstock, and bridges stock gaps before late deliveries.</p></div>
+          <div class="fc-to"></div>
+          <div class="fc-node"><b>Decisions</b><span>reorder_recommendations · inventory_position</span><p>Plus a daily briefing written by the agent.</p></div>
+        </div>
+        <div class="fc-down"></div>
+        <div class="fc-lane">
+          <div class="fc-label">MLOps</div>
+          <div class="fc-node"><b>Monitoring</b><span>Accuracy by horizon · PSI drift · Cloud Monitoring alerts</span><p>Runs after every day's decisions.</p></div>
+          <div class="fc-to"></div>
+          <div class="fc-node"><b>Retraining</b><span>Champion/challenger · Vertex AI Registry + Experiments</span><p>When drift fires or the model is a week old.</p></div>
+        </div>
+        <div class="fc-down"></div>
+        <div class="fc-lane">
+          <div class="fc-label">Serve</div>
+          <div class="fc-node"><b>MCP server</b><span>FastMCP · Cloud Run (private, IAM) · 14 read-only tools</span><p>The agent's only way to reach the data.</p></div>
+          <div class="fc-to"></div>
+          <div class="fc-node"><b>LangGraph agent</b><span>Gemini 3.8 Flash on Vertex AI · tool budget · evals in CI</span><p>Answers questions and writes the briefing.</p></div>
+          <div class="fc-to"></div>
+          <div class="fc-node"><b>This dashboard</b><span>Flask · Cloud Run · Firebase Hosting</span><p>Reads BigQuery; the chat sends the page you're on.</p></div>
+        </div>
+      </div>
+      <div class="fc-foot">Infrastructure: Terraform · Images: Artifact Registry · CI/CD: GitHub Actions (tests + agent evals gate) · Secrets: no keys in GitHub (Workload Identity Federation)</div>
+    </div>
+
+    <!-- toggle: detailed GCP architecture -->
+    <div class="card detail-arch" id="arch-detail" hidden>
+      <div class="card-head"><h2>Detailed architecture (Google Cloud)</h2><span class="muted">region us-central1 · <span class="planned">planned</span> = not built yet</span></div>
+      <div class="env-cols">
+        <div class="env">
+          <div class="env-head">dev <span class="muted">· where the pipelines run</span></div>
+          <div class="svc"><b>BigQuery · dev_bronze</b><code>sales_raw</code><code>weather_raw</code><code>calendar_raw</code><code>sell_prices_raw</code><code>sale_events_stream</code></div>
+          <div class="svc"><b>BigQuery · dev_silver (BigLake over GCS Parquet)</b><code>sales</code><code>weather</code><code>calendar</code><code>prices</code></div>
+          <div class="svc"><b>BigQuery · dev_gold</b><code>fct_daily_sales</code><code>agg_daily_store_sales</code><code>dim_date</code><code>dim_store</code><code>dim_item</code><code>dim_item_price_history</code><code>demand_forecast</code><code>inventory_position</code><code>open_orders</code><code>reorder_recommendations</code><code>live_sales (view)</code></div>
+          <div class="svc"><b>BigQuery · dev_ops</b><code>dq_results</code><code>forecast_selection</code><code>agent_briefings</code><code>agent_eval_results</code><code>model_evaluations</code><code>forecast_accuracy</code><code>drift_metrics</code><code>stream_reconciliation</code><code>policy_experiments</code><code>replay_log</code><code>pipeline_runs</code><code>task_runs</code></div>
+        </div>
+        <div class="env">
+          <div class="env-head">prod <span class="muted">· same tables, same contracts</span></div>
+          <div class="svc"><b>BigQuery · prod_bronze / prod_gold / prod_ops</b><p>Created by the same Terraform from the same data-contract files. Switching the pipeline over is one setting (<code>PIPELINE_ENV=prod</code>).</p></div>
+          <div class="svc"><b>Cloud Storage · lake</b><code>source/</code><code>bronze/ → Nearline after 30 days</code><code>silver/</code><code>gold/ (history loads)</code><code>spark-code/</code></div>
+          <div class="svc"><b>Cloud Storage · models</b><code>lgbm_demand/v1, v2, …</code><code>lgbm_demand/champion.json</code><code>dqn/</code></div>
+        </div>
+        <div class="env shared">
+          <div class="env-head">shared platform</div>
+          <div class="svc"><b>Compute</b><code>Dataproc Serverless (Spark 4)</code><code>Cloud Run: inventory-mcp</code><code>Cloud Run: inventory-dashboard</code><code>Cloud Run job: pos-simulator</code></div>
+          <div class="svc"><b>Vertex AI</b><code>Model Registry: lgbm-demand, dqn-replenishment</code><code>Experiments: demand-forecast</code><code>Gemini 3.8 Flash</code></div>
+          <div class="svc"><b>Streaming</b><code>Pub/Sub sale-events (Avro schema)</code><code>BigQuery subscription</code><code>sale-events-dlq</code></div>
+          <div class="svc"><b>Ops</b><code>Cloud Monitoring: 3 drift metrics + alerts</code><code>Artifact Registry: containers</code><code>Firebase Hosting</code><code>Budget alert</code></div>
+          <div class="svc"><b>Service accounts</b><code>airflow-runner</code><code>spark-runner</code><code>mcp-server</code><code>dashboard</code><code>pos-simulator</code><code>github-deployer</code></div>
+          <div class="svc planned-box"><b>Planned <span class="planned">planned</span></b><code>CDC: Cloud SQL Postgres → Datastream → BigQuery</code><code>Airflow on a VM that starts on a schedule</code></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- toggle: data model -->
+    <div class="card" id="er-card" hidden>
+      <div class="card-head"><h2>Data model</h2><span class="muted">Gold is a star schema; the ML tables hang off the same store and item keys</span></div>
+      <div class="er" id="er-diagram"><div class="loading on"><div class="spinner"></div><span>Drawing…</span></div></div>
+      <p class="caption">A star schema, not a snowflake: each dimension is one flat table joined straight to the facts. Facts are partitioned by date and clustered by store and item, so a query for one product reads a few MB.</p>
+    </div>
+
+    {% if shots or demo_video %}
+    <div class="card">
+      <div class="card-head"><h2>Behind the scenes</h2>
+        {% if demo_video %}<a class="btn btn-primary" href="{{ demo_video }}" target="_blank" rel="noopener">▶ Watch the demo</a>{% endif %}</div>
+      <p class="caption lead-cap">Components without a public interface: the locally hosted Airflow instance and the Google Cloud console.</p>
+      <div class="shots">
+        {% for s in shots %}<a href="{{ url_for('static', filename=s.file, v=v) }}" target="_blank" rel="noopener"><img src="{{ url_for('static', filename=s.file, v=v) }}" alt="{{ s.caption }}" loading="lazy"><span>{{ s.caption }}</span></a>{% endfor %}
+      </div>
+    </div>
+    {% endif %}
+    <div class="grid-2">
+      <div class="card prose">
+        <h2>Design principles</h2>
+        <ul>
+          <li><b>Idempotent days.</b> Every write replaces one date partition, so retries and re-runs are safe.</li>
+          <li><b>Contracts.</b> Each table's schema is one JSON file that Terraform and Spark both use.</li>
+          <li><b>Quality gate first.</b> The agent never sees a day that failed a check.</li>
+          <li><b>Data-aware scheduling.</b> Pipelines trigger each other through Airflow Assets, not clocks.</li>
+          <li><b>Replay cursor.</b> Each run processes the day after the latest one in the gold layer, so periods when Airflow is offline leave no gaps.</li>
+          <li><b>Read-only agent.</b> The agent only reaches data through MCP tools on a private service; it cannot place orders.</li>
+        </ul>
+      </div>
+      <div class="card prose">
+        <h2>Operating cost</h2>
+        <p>Approximately <b>$1 per month</b> in fixed costs (storage, container images and alerting), plus <b>$0.20–0.35 per processed day</b>, covering two short Spark batches and a small number of Gemini calls for the briefing. Cloud Run and Firebase Hosting scale to zero, so the site incurs no compute cost when idle. The chat assistant is rate-limited per visitor.</p>
+        <h2>Data</h2>
+        <p>Walmart's publicly available M5 competition dataset (Kaggle): daily unit sales for 4 California stores and 500 food items, with prices and an events calendar. Weather data is sourced from the Open-Meteo API.</p>
+      </div>
+    </div>
+    <div class="card prose">
+      <h2>Related project: Inventory Optimization Agent</h2>
+      <p>The interactive prototype this platform grew out of. Select a product, simulate a 28-day horizon under normal, moderate or severe supply disruption, and compare the DQN agent's decisions with a baseline reorder rule, with plain-language explanations from a Gemini agent. A portfolio scan runs the same comparison across many products at once.</p>
+      <p><a href="https://inventoryagent.web.app" target="_blank" rel="noopener">Open the Inventory Optimization Agent dashboard →</a></p>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  Developed by {{ author }}. For any questions, please contact <a href="mailto:{{ contact }}">{{ contact }}</a>
+  <div class="footer-related">Related project: <a href="https://inventoryagent.web.app" target="_blank" rel="noopener">Inventory Optimization Agent</a></div>
+</footer>
+
+<!-- ======================================================= CHAT -->
+<button class="chat-fab" id="chat-open" aria-label="Ask the inventory agent">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18 15l.9 2.1L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-.9z"/></svg>
+  Ask the inventory agent
+</button>
+<aside class="chat" id="chat" aria-label="Ask the inventory agent" hidden>
+  <header class="chat-head">
+    <div><b>Ask the inventory agent</b><div class="chat-sub">Gemini 3.8 Flash · LangGraph · MCP tools on BigQuery<span id="chat-quota"></span></div></div>
+    <button class="chat-x" id="chat-new" title="New conversation">New</button>
+    <button class="chat-x" id="chat-close" aria-label="Close">✕</button>
+  </header>
+  <div class="chat-context" id="chat-context"></div>
+  <div class="chat-log" id="chat-log"></div>
+  <div class="chat-suggest" id="chat-suggest"></div>
+  <form class="chat-form" id="chat-form">
+    <textarea id="chat-input" rows="2" placeholder="Ask about this page, a product, the models or the pipelines…" maxlength="1500"></textarea>
+    <button class="btn btn-primary" id="chat-send" type="submit">Send</button>
+  </form>
+</aside>
+<div class="toast" id="toast"></div>
+</body>
+</html>

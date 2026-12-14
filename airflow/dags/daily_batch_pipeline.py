@@ -58,12 +58,14 @@ except ImportError:  # fallback for versions that still expose it here
     from airflow.exceptions import AirflowSkipException
 
 from common.assets import GOLD_DAILY_SALES
-from common.replay import m5_date_for_run
+from common.replay import choose_m5_date
 from common.settings import (
     BQ_LOCATION,
     BRONZE_SALES_PATH,
     BRONZE_WEATHER_PATH,
     DATASET_BRONZE,
+    DATASET_GOLD,
+    DATASET_OPS,
     ENV,
     LAKE_BUCKET,
     OPEN_METEO_ARCHIVE_URL,
@@ -114,7 +116,7 @@ def spark_batch(job_file: str) -> dict:
             "python_file_uris": [f"{code_root}/pipeline_lib.zip"],
             "args": [
                 "--run-date", M5_DATE,
-                "--airflow-run-date", "{{ ds }}",
+                "--airflow-run-date", "{{ dag_run.run_after | ds }}",
                 "--project", PROJECT_ID,
                 "--env", ENV,
                 "--lake-bucket", LAKE_BUCKET,
@@ -143,7 +145,7 @@ def batch_id(prefix: str) -> str:
     suffix. The date is kept in the id so batches are easy to find in the
     Google Cloud console.
     """
-    return prefix + "-{{ ds_nodash }}-{{ macros.uuid.uuid4().hex[:8] }}"
+    return prefix + "-{{ (dag_run.run_after | ds) | replace('-', '') }}-{{ macros.uuid.uuid4().hex[:8] }}"
 
 
 @dag(
@@ -151,14 +153,17 @@ def batch_id(prefix: str) -> str:
     description="Replays one M5 day: bronze -> Spark silver/gold on Dataproc -> quality gate",
     schedule="@daily",
     start_date=pendulum.datetime(2026, 10, 1, tz="UTC"),
-    # catchup=False: when you unpause, Airflow does NOT create a run for every
-    # missed day since start_date. History is loaded deliberately with
-    # `airflow backfill create` instead (see Makefile: make backfill).
+    # catchup=False: when Airflow wakes up after days off, it creates one run,
+    # not one per missed day. The replay cursor makes that one run process the
+    # next unprocessed day, so nothing is skipped (see common/replay.py).
     catchup=False,
     # One run at a time: runs share the gold dimension tables, and the
     # dimensions are built "as of" the latest ingested day.
     max_active_runs=1,
     default_args=DEFAULT_ARGS,
+    # Optional: {"m5_date": "2016-03-20"} when triggering by hand reprocesses
+    # (or jumps to) a specific day. Normally left empty.
+    params={"m5_date": None},
     tags=["batch", "bronze", "silver", "gold", "spark", "dataproc"],
     doc_md=__doc__,
 )
@@ -169,24 +174,52 @@ def daily_batch_pipeline():
     # -------------------------------------------------------------------------
     @task
     def map_dates(run_ds: str) -> dict:
-        """Translate the Airflow run date ({{ ds }}) into the M5 business date.
+        """Pick the M5 day this run processes: the day after gold's latest day
+        (see common/replay.py), or the day this run was given before if it is
+        a re-run, or {"m5_date": "YYYY-MM-DD"} passed when triggering by hand.
 
-        The return value is stored in XCom so every later task (including the
-        Spark job arguments) uses the same date.
+        The choice is recorded in ops.replay_log, and the return value goes to
+        XCom so every later task (including the Spark job arguments) uses the
+        same date.
         """
-        run_date = date.fromisoformat(run_ds)
-        m5_date = m5_date_for_run(run_date)
+        from google.cloud import bigquery
+
+        ctx = get_current_context()
+        run_id = ctx["dag_run"].run_id
+        bq = bigquery.Client(project=PROJECT_ID, location=BQ_LOCATION)
+        log_table = f"{PROJECT_ID}.{DATASET_OPS}.replay_log"
+
+        def one(sql: str, **params):
+            cfg = bigquery.QueryJobConfig(query_parameters=[
+                bigquery.ScalarQueryParameter(k, "STRING" if isinstance(v, str) else "DATE", v)
+                for k, v in params.items()])
+            rows = list(bq.query(sql, job_config=cfg).result())
+            return rows[0][0] if rows else None
+
+        previous = one(f"SELECT m5_date FROM `{log_table}` WHERE run_id = @run_id "
+                       "ORDER BY assigned_at DESC LIMIT 1", run_id=run_id)
+        latest = one(f"SELECT MAX(sale_date) FROM `{PROJECT_ID}.{DATASET_GOLD}.fct_daily_sales`")
+        override = (ctx.get("params") or {}).get("m5_date")
+        m5_date, source = choose_m5_date(latest, previous,
+                                         date.fromisoformat(override) if override else None)
         if m5_date is None:
-            # Skipping (not failing) is correct: there is simply no data for
-            # this day. Downstream tasks are skipped automatically.
-            raise AirflowSkipException(f"No M5 data maps to run date {run_ds}")
+            # Skipping (not failing) is correct: the replay reached the end of
+            # the dataset. Downstream tasks are skipped automatically.
+            raise AirflowSkipException(f"Replay finished: gold already ends at {latest}")
+        if source != "reused":
+            bq.query(f"INSERT INTO `{log_table}` (run_id, m5_date, source, assigned_at) "
+                     "VALUES (@run_id, @m5_date, @source, CURRENT_TIMESTAMP())",
+                     job_config=bigquery.QueryJobConfig(query_parameters=[
+                         bigquery.ScalarQueryParameter("run_id", "STRING", run_id),
+                         bigquery.ScalarQueryParameter("m5_date", "DATE", m5_date),
+                         bigquery.ScalarQueryParameter("source", "STRING", source)])).result()
 
         dates = {
             "run_date": run_ds,
             "m5_date": m5_date.isoformat(),  # e.g. 2016-01-15
             "partition": m5_date.strftime("%Y%m%d"),  # e.g. 20160115 (BQ decorator)
         }
-        log.info("Run %s processes M5 date %s", run_ds, dates["m5_date"])
+        log.info("Run %s processes M5 date %s (%s; gold ended at %s)", run_id, dates["m5_date"], source, latest)
         return dates
 
     # -------------------------------------------------------------------------
@@ -480,7 +513,8 @@ def daily_batch_pipeline():
     # Wiring. TaskFlow calls create dependencies from the data passed between
     # them; `>>` adds the rest.
     # -------------------------------------------------------------------------
-    dates = map_dates("{{ ds }}")  # {{ ds }} = the run's logical date, YYYY-MM-DD
+    # run_after (not ds): manual and "next day" runs may have no logical date.
+    dates = map_dates("{{ dag_run.run_after | ds }}")
     landed_uri = land_sales_file(dates)
     sales_loaded = load_sales_to_bronze(dates, landed_uri)
     weather_loaded = fetch_weather_to_bronze(dates)

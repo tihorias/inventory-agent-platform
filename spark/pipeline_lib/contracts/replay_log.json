@@ -1,0 +1,25 @@
+[
+  {
+    "name": "run_id",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "Airflow run of daily_batch_pipeline"
+  },
+  {
+    "name": "m5_date",
+    "type": "DATE",
+    "mode": "REQUIRED",
+    "description": "M5 day this run processes (the replay cursor)"
+  },
+  {
+    "name": "source",
+    "type": "STRING",
+    "mode": "REQUIRED",
+    "description": "next_day, override or reused"
+  },
+  {
+    "name": "assigned_at",
+    "type": "TIMESTAMP",
+    "mode": "REQUIRED"
+  }
+]

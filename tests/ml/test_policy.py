@@ -64,3 +64,28 @@ def test_guard_beats_overstock_rule(network):
     rec = recommend(network, 2, 700, [25.0] * 28, arriving_within_window=0, max_cover_days=28)
     assert rec.blocked[0] and not rec.overstock_rule
     assert rec.supplier == "domestic" and rec.order_units > 0
+
+
+def test_gap_rule_bridges_an_empty_shelf(network):
+    # Empty shelf, 50 days of stock on order and due in 6 days: the guard's
+    # window totals say waiting is safe and the overstock rule says "Do
+    # nothing", but days 1-5 can't be served. A domestic order (3 days) lands first.
+    args = dict(on_hand=0, pipeline=200, forecast_28d=[4.0] * 28, arriving_within_window=200)
+    off = recommend(network, **args, max_cover_days=28, days_to_next_arrival=6)
+    on = recommend(network, **args, max_cover_days=28, days_to_next_arrival=6, gap_rule=True)
+    assert off.order_units == 0 and off.overstock_rule
+    assert on.action == "Small domestic order" and on.order_units > 0 and not on.overstock_rule
+    assert any("gap rule" in r for r in on.guard_reasons)
+
+
+def test_gap_rule_waits_when_the_delivery_comes_first(network):
+    # Delivery due in 2 days, domestic would take 3: ordering doesn't help.
+    rec = recommend(network, 0, 200, [4.0] * 28, arriving_within_window=200, max_cover_days=28,
+                    days_to_next_arrival=2, gap_rule=True)
+    assert not any("gap rule" in r for r in rec.guard_reasons)
+
+
+def test_gap_rule_ignored_with_enough_stock(network):
+    rec = recommend(network, 80, 60, [4.0] * 28, arriving_within_window=60, max_cover_days=28,
+                    days_to_next_arrival=6, gap_rule=True)
+    assert not any("gap rule" in r for r in rec.guard_reasons)

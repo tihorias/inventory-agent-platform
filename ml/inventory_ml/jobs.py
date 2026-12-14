@@ -138,7 +138,8 @@ def run_replenishment(dates, cfg: dict) -> list[dict]:
             raise RuntimeError(f"No forecasts for {d}: the forecast task must run first")
 
         out = simulate_day(d, demand, forecasts, prev, orders, seed, network, scenario,
-                           trust_overdue=bool(cfg.get("trust_overdue", False)))
+                           trust_overdue=bool(cfg.get("trust_overdue", False)),
+                           gap_rule=bool(cfg.get("gap_rule", False)))
         wh.write_partition(out["positions"], "gold", "inventory_position", d)
         wh.write_partition(out["open_orders"], "gold", "open_orders", d)
         wh.write_partition(out["recommendations"], "gold", "reorder_recommendations", d)

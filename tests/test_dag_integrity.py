@@ -97,11 +97,12 @@ def test_agent_pipeline_is_data_aware(dagbag):
     assert "gold_fct_daily_sales" in str(dag.timetable.asset_condition)
 
 
-def test_training_runs_weekly_or_on_drift(dagbag):
+def test_training_runs_on_drift_staleness_or_history(dagbag):
     dag = dagbag.get_dag("demand_model_training")
     text = str(dag.timetable.asset_condition)
     assert "model_drift_alert" in text and "gold_fct_daily_sales_history" in text
-    assert dag.timetable.summary  # has a cron part too
+    # No cron: "weekly" is decided by model_monitoring from the model's age.
+    assert "Cron" not in type(dag.timetable).__name__
     order = ["bootstrap_registry", "train_challenger", "evaluate_champion", "decide_and_register",
              "publish_champion"]
     for upstream, downstream in zip(order, order[1:]):

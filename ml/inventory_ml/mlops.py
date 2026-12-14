@@ -20,7 +20,7 @@ from __future__ import annotations
 import json
 import logging
 import tempfile
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -297,9 +297,36 @@ def monitor_days(cfg: dict, days: list[str]) -> dict:
     return {"days": days, "status": worst, "champion": champ["version"]}
 
 
-def recently_trained(cfg: dict, days: int = 3) -> bool:
-    """Cooldown: don't re-trigger training if a model was evaluated very recently."""
+def days_since_training(cfg: dict) -> float | None:
+    """Days since the last training run (None if there has never been one)."""
     wh = _wh(cfg)
     df = wh.query(f"SELECT MAX(evaluated_at) AS t FROM {wh.table('ops', 'model_evaluations')}")
     t = df["t"].iloc[0] if len(df) else None
-    return t is not None and not pd.isna(t) and pd.Timestamp(t) > pd.Timestamp.now(tz="UTC") - timedelta(days=days)
+    if t is None or pd.isna(t):
+        return None
+    return round((pd.Timestamp.now(tz="UTC") - pd.Timestamp(t)).total_seconds() / 86400, 2)
+
+
+def recently_trained(cfg: dict, days: int = 3) -> bool:
+    """Cooldown: don't re-trigger training if a model was evaluated very recently."""
+    age = days_since_training(cfg)
+    return age is not None and age < days
+
+
+def retraining_reason(status: str, age_days: float | None, cooldown_days: float = 3,
+                      max_age_days: float = 7) -> str | None:
+    """Why to retrain now, or None.
+
+    drift - a drift check is at ALERT and the last training is older than the
+            cooldown (so one bad week can't retrain every night)
+    stale - the last training is a week old. This replaces a fixed Monday
+            schedule: Airflow runs on a laptop that is often off at night, so
+            "weekly" means "on the first day Airflow runs once a week has passed".
+    """
+    if age_days is None:
+        return "stale"
+    if status == "ALERT" and age_days >= cooldown_days:
+        return "drift"
+    if age_days >= max_age_days:
+        return "stale"
+    return None

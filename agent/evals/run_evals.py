@@ -130,6 +130,9 @@ unfaithful. Be strict but fair; concise answers are fine.
 
 QUESTION: {question}
 
+CONVERSATION AND SCREEN CONTEXT GIVEN TO THE ASSISTANT (page data only, not ground truth for numbers):
+{context}
+
 RUBRIC: {rubric}
 
 TOOL OUTPUTS:
@@ -144,9 +147,13 @@ def judge(case: dict, result: AgentResult, cfg: AgentConfig) -> Verdict:
     from langchain_google_genai import ChatGoogleGenerativeAI
 
     llm = ChatGoogleGenerativeAI(model=cfg.judge_model, vertexai=True, project=cfg.project,
-                                 location=cfg.vertex_location, temperature=0)
+                                 location=cfg.vertex_location)
     tools = "\n".join(f"- {t.name}({json.dumps(t.args)}) -> {t.output[:JUDGE_TOOL_CHARS]}" for t in result.tool_calls) or "(none)"
-    prompt = JUDGE_PROMPT.format(question=case["question"], rubric=case["rubric"],
+    from inventory_agent.runner import format_context
+
+    convo = "\n".join(f"{h['role']}: {h['content']}" for h in case.get("history", []))
+    context = "\n".join(x for x in (convo, format_context(case.get("context"))) if x) or "(none)"
+    prompt = JUDGE_PROMPT.format(question=case["question"], rubric=case["rubric"], context=context,
                                  tools=tools, answer=result.answer)
     return llm.with_structured_output(Verdict).invoke(prompt)
 
@@ -179,7 +186,8 @@ class CaseResult:
 
 async def run_case(case: dict, cfg: AgentConfig, tools, use_judge: bool) -> CaseResult:
     try:
-        result = await ask(case["question"], cfg, tools=tools)
+        result = await ask(case["question"], cfg, tools=tools,
+                           history=case.get("history"), context=case.get("context"))
     except Exception as exc:  # an agent crash is a failed case, not a crashed suite
         return CaseResult(case, AgentResult(answer=f"ERROR: {exc}"), errors=[f"agent error: {exc}"])
     cr = CaseResult(case, result, check_trajectory(case, result), check_grounding(case, result))

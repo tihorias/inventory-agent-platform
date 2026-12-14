@@ -30,3 +30,12 @@ def test_compare_is_deterministic_and_complete():
     pd.testing.assert_frame_equal(a, b)
     assert list(a["variant"]) == ["trust", "distrust"]
     assert (a["days"] == 10).all() and a["fill_rate"].between(0, 1).all()
+
+
+def test_gap_rule_is_a_comparable_variant():
+    demand, forecasts, seed = _inputs()
+    out = compare(DAYS, demand, forecasts, seed, QNetwork(), {
+        "distrust": {"trust_overdue": False}, "gap": {"trust_overdue": False, "gap_rule": True}})
+    a, b = out.set_index("variant").loc["distrust"], out.set_index("variant").loc["gap"]
+    # Never fewer orders, and never a lower fill rate than without the rule.
+    assert b["orders_placed"] >= a["orders_placed"] and b["fill_rate"] >= a["fill_rate"] - 1e-9

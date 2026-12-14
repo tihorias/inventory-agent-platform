@@ -125,11 +125,18 @@ class InventoryData:
     # --- portfolio views -------------------------------------------------------
     def alerts(self, day: date, store_id: str | None, limit: int) -> list[dict]:
         df = self.wh.query(f"""
-            SELECT p.store_id, p.item_id, p.on_hand_end, p.on_order_units, p.days_of_cover,
+            WITH arrivals AS (
+              -- Expected (not actual) dates only: a planner can't see the future either.
+              SELECT store_id, item_id, MIN(expected_arrival_date) AS next_expected_arrival,
+                     SUM(quantity) AS units_on_order
+              FROM {self.t('gold', 'open_orders')} WHERE as_of_date = @d GROUP BY 1, 2)
+            SELECT p.store_id, p.item_id, p.on_hand_end, p.on_order_units, p.overdue_units, p.days_of_cover,
                    p.lost_sales_units, p.is_stockout, r.action, r.order_units, r.supplier,
-                   r.guard_changed, r.guard_reasons
+                   r.network_action, r.guard_changed, r.overstock_rule, r.guard_reasons,
+                   a.next_expected_arrival
             FROM {self.t('gold', 'inventory_position')} p
             JOIN {self.t('gold', 'reorder_recommendations')} r USING (as_of_date, store_id, item_id)
+            LEFT JOIN arrivals a USING (store_id, item_id)
             WHERE p.as_of_date = @d AND (@store = '' OR p.store_id = @store)
             ORDER BY p.is_stockout DESC, p.days_of_cover ASC NULLS LAST, r.order_units DESC
             LIMIT @limit
@@ -207,17 +214,40 @@ class InventoryData:
         d = date.fromisoformat(day[0]["d"])
         stores = self._safe(f"""
             SELECT store_id, SUM(units) AS units, SUM(transactions) AS transactions, ROUND(SUM(revenue), 2) AS revenue,
-                   MAX(last_sale_ts) AS last_sale_ts, MAX(last_received_at) AS last_received_at
+                   MAX(last_sale_local) AS last_sale_local, MAX(last_received_at) AS last_received_at
             FROM {self.t('gold', 'live_sales')} WHERE sale_date = @d AND (@store = '' OR store_id = @store)
             GROUP BY 1 ORDER BY 1
         """, d=d, store=store_id or "")
         items = self._safe(f"""
-            SELECT store_id, item_id, units, transactions, revenue, last_sale_ts
+            SELECT store_id, item_id, units, transactions, revenue, last_sale_local
             FROM {self.t('gold', 'live_sales')}
             WHERE sale_date = @d AND (@store = '' OR store_id = @store) AND (@item = '' OR item_id = @item)
             ORDER BY units DESC LIMIT @n
         """, d=d, store=store_id or "", item=item_id or "", n=limit)
         return {"sale_date": d.isoformat(), "stores": stores or [], "items": items or []}
+
+    def pipeline_runs(self, days: int, dag_id: str | None) -> list[dict] | None:
+        """Latest row per Airflow run (a re-run appends a newer row) in the last
+        `days` days, with the ids of tasks that failed."""
+        return self._safe(f"""
+            WITH runs AS (
+              SELECT * EXCEPT(rn) FROM (
+                SELECT *, ROW_NUMBER() OVER (PARTITION BY dag_id, run_id ORDER BY recorded_at DESC) AS rn
+                FROM {self.t('ops', 'pipeline_runs')}
+                WHERE start_time >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL @days DAY)
+                  AND (@dag = '' OR dag_id = @dag))
+              WHERE rn = 1),
+            failed AS (
+              SELECT dag_id, run_id, STRING_AGG(DISTINCT task_id, ', ') AS failed_tasks
+              FROM {self.t('ops', 'task_runs')}
+              WHERE start_time >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL @days DAY)
+                AND state IN ('failed', 'upstream_failed')
+              GROUP BY 1, 2)
+            SELECT r.dag_id, r.run_id, r.run_type, r.state, r.m5_date, r.start_time, r.end_time,
+                   r.duration_seconds, f.failed_tasks
+            FROM runs r LEFT JOIN failed f USING (dag_id, run_id)
+            ORDER BY r.start_time DESC LIMIT 200
+        """, days=days, dag=dag_id or "")
 
     def latest_briefing(self) -> list[dict]:
         return records(self.wh.query(f"""

@@ -1,44 +1,51 @@
-"""Unit tests for the replay date mapping.
-
-These test pure Python (no Airflow, no GCP), so they run in milliseconds,
-both locally and in CI:  pytest tests/test_replay.py
-"""
-
+"""The replay cursor: each daily run processes the day after gold's latest day."""
 import sys
 from datetime import date
 from pathlib import Path
 
-# Make airflow/dags importable so we can `import common.replay`.
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "airflow" / "dags"))
-# Inside the Airflow container the dags folder lives here instead.
-sys.path.insert(0, "/opt/airflow/dags")
+import pytest
+
+# Repo layout (airflow/dags) on a laptop or in CI; /opt/airflow/dags inside the Airflow image.
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "airflow" / "dags"), str(ROOT / "dags")]
 
 from common.replay import (  # noqa: E402
-    ANCHOR_M5_DATE,
-    ANCHOR_RUN_DATE,
+    FIRST_REPLAY_DATE,
     M5_LAST_DATE,
-    last_replayable_run_date,
-    m5_date_for_run,
+    choose_m5_date,
 )
 
 
-def test_anchor_maps_to_anchor():
-    assert m5_date_for_run(ANCHOR_RUN_DATE) == ANCHOR_M5_DATE
+def test_takes_the_day_after_gold():
+    assert choose_m5_date(date(2016, 3, 14)) == (date(2016, 3, 15), "next_day")
 
 
-def test_one_day_later_is_one_m5_day_later():
-    assert m5_date_for_run(date(2026, 10, 2)) == date(2016, 1, 2)
+def test_days_off_leave_no_gap():
+    # Laptop off for a week: the cursor didn't move, so the next run simply
+    # continues from where gold ends.
+    assert choose_m5_date(date(2016, 3, 15))[0] == date(2016, 3, 16)
 
 
-def test_leap_day_is_handled():
-    # 2016 is a leap year: Feb 29 must exist in the replay.
-    assert m5_date_for_run(date(2026, 11, 29)) == date(2016, 2, 29)
+def test_crosses_month_and_leap_day():
+    assert choose_m5_date(date(2016, 2, 28))[0] == date(2016, 2, 29)
+    assert choose_m5_date(date(2016, 2, 29))[0] == date(2016, 3, 1)
 
 
-def test_dates_after_dataset_end_return_none():
-    assert m5_date_for_run(last_replayable_run_date()) == M5_LAST_DATE
-    assert m5_date_for_run(date(2030, 1, 1)) is None
+def test_rerun_reuses_its_day():
+    # Gold already contains the run's own day after its first attempt; the
+    # re-run must not move on to the next day.
+    assert choose_m5_date(date(2016, 3, 15), previous=date(2016, 3, 15)) == (date(2016, 3, 15), "reused")
 
 
-def test_dates_before_dataset_start_return_none():
-    assert m5_date_for_run(date(2000, 1, 1)) is None
+def test_override_wins_and_is_validated():
+    assert choose_m5_date(date(2016, 3, 15), override=date(2016, 1, 5)) == (date(2016, 1, 5), "override")
+    with pytest.raises(ValueError):
+        choose_m5_date(None, override=date(2020, 1, 1))
+
+
+def test_empty_gold_starts_at_the_first_replay_day():
+    assert choose_m5_date(None) == (FIRST_REPLAY_DATE, "next_day")
+
+
+def test_end_of_data_skips():
+    assert choose_m5_date(M5_LAST_DATE) == (None, "end_of_data")

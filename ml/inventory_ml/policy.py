@@ -168,7 +168,9 @@ def order_units(env, action_id: int) -> int:
 def recommend(network: QNetwork, on_hand, pipeline, forecast_28d, days_elapsed=0,
               scenario="normal", arriving_within_window=0.0,
               max_cover_days: float | None = None,
-              suppliers: dict | None = None) -> Recommendation:
+              suppliers: dict | None = None,
+              days_to_next_arrival: float | None = None,
+              gap_rule: bool = False) -> Recommendation:
     """One recommendation from a planner-supplied state.
 
     on_hand:                units in the store now
@@ -190,6 +192,15 @@ def recommend(network: QNetwork, on_hand, pipeline, forecast_28d, days_elapsed=0
                             overriding the defaults (e.g. a planner changed a
                             supplier's lead time). Lead times and reliability
                             are part of the DQN's state, so the decision adapts.
+    days_to_next_arrival:   days until the earliest open order is expected
+                            (None = nothing on order). Only used by gap_rule.
+    gap_rule:               optional GAP RULE (Day 4, off by default). The guard
+                            compares totals over its window, so a shipment due
+                            on day 5 "covers" demand on days 1-4 that it can't
+                            actually serve. When stock runs out before the next
+                            delivery AND a domestic order would land first, and
+                            the decision so far orders nothing domestic, place
+                            a small domestic order to bridge the gap.
     """
     env = _build_env(on_hand, pipeline, forecast_28d, days_elapsed, scenario,
                      arriving_within_window, network.guard_window_days, suppliers)
@@ -209,6 +220,15 @@ def recommend(network: QNetwork, on_hand, pipeline, forecast_28d, days_elapsed=0
             action, overstock = 0, True
             reasons = reasons + [f"overstock rule: stock + orders cover {cover:.0f} days"]
 
+    gap = False
+    if gap_rule and days_to_next_arrival is not None and DQN_ACTIONS[action]["supplier"] != "domestic":
+        cover = on_hand / max(env._avg_daily(), 0.1)
+        domestic_lead = float(env.suppliers["domestic"].lead_time_mean)
+        if cover < days_to_next_arrival and domestic_lead < days_to_next_arrival:
+            action, gap, overstock = 1, True, False
+            reasons = reasons + [f"gap rule: stock lasts {cover:.1f} days, next delivery in "
+                                 f"{days_to_next_arrival:.0f}; a domestic order ({domestic_lead:.0f} days) lands first"]
+
     # The rule-based policy from the notebook, for side-by-side comparison.
     baseline = int(fixed_reorder_policy_action(env))
 
@@ -218,7 +238,7 @@ def recommend(network: QNetwork, on_hand, pipeline, forecast_28d, days_elapsed=0
         supplier=DQN_ACTIONS[action]["supplier"] or "none",
         order_units=order_units(env, action),
         network_action=DQN_ACTIONS[best_raw]["label"],
-        guard_changed=action != best_raw and not overstock,
+        guard_changed=(action != best_raw and not overstock) or gap,
         guard_reasons=reasons,
         q_values=[round(float(v), 4) for v in q],
         blocked=[bool(b) for b in mask],

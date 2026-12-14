@@ -1,0 +1,19 @@
+{
+  "hosting": {
+    "public": "public",
+    "ignore": [
+      "firebase.json",
+      "**/.*"
+    ],
+    "rewrites": [
+      {
+        "source": "**",
+        "run": {
+          "serviceId": "inventory-dashboard",
+          "region": "us-central1"
+        }
+      }
+    ],
+    "site": "inventoryagent-platform"
+  }
+}

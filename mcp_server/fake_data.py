@@ -127,13 +127,17 @@ class FakeInventoryData:
     def alerts(self, day, store_id, limit):
         p = self.positions[self.positions["as_of_date"] == day]
         r = self.recs[self.recs["as_of_date"] == day]
-        df = p.merge(r, on=["as_of_date", "store_id", "item_id"])
+        o = self.orders[self.orders["as_of_date"] == day]
+        nxt = (o.groupby(["store_id", "item_id"])["expected_arrival_date"].min()
+               .rename("next_expected_arrival").reset_index())
+        df = p.merge(r, on=["as_of_date", "store_id", "item_id"]).merge(nxt, on=["store_id", "item_id"], how="left")
         if store_id:
             df = df[df["store_id"] == store_id]
         df = df.sort_values(["is_stockout", "days_of_cover"], ascending=[False, True]).head(limit)
-        return records(df[["store_id", "item_id", "on_hand_end", "on_order_units", "days_of_cover",
+        return records(df[["store_id", "item_id", "on_hand_end", "on_order_units", "overdue_units", "days_of_cover",
                            "lost_sales_units", "is_stockout", "action", "order_units", "supplier",
-                           "guard_changed", "guard_reasons"]])
+                           "network_action", "guard_changed", "overstock_rule", "guard_reasons",
+                           "next_expected_arrival"]])
 
     def decision_summary(self, day, store_id):
         r = self.recs[self.recs["as_of_date"] == day]
@@ -166,6 +170,27 @@ class FakeInventoryData:
 
     def latest_briefing(self):
         return []
+
+    def pipeline_runs(self, days, dag_id):
+        # A week of daily runs; one failed quality gate that was fixed and re-run.
+        rows = []
+        for i in range(min(days, 7)):
+            d = self.day - timedelta(days=i)
+            start = f"2026-12-{14 - i:02d}T00:00:05+00:00"
+            rows.append({"dag_id": "daily_batch_pipeline", "run_id": f"scheduled__2026-12-{14 - i:02d}",
+                         "run_type": "scheduled", "state": "failed" if i == 2 else "success",
+                         "m5_date": d.isoformat(), "start_time": start, "end_time": None,
+                         "duration_seconds": 377.0 if i != 2 else 241.0,
+                         "failed_tasks": "spark_quality_gate" if i == 2 else None})
+            rows.append({"dag_id": "inventory_agent_pipeline", "run_id": f"asset_triggered__{14 - i}",
+                         "run_type": "asset_triggered", "state": "success", "m5_date": d.isoformat(),
+                         "start_time": start, "end_time": None, "duration_seconds": 412.0, "failed_tasks": None})
+        rows.append({"dag_id": "daily_batch_pipeline", "run_id": "manual__rerun",
+                     "run_type": "manual", "state": "success",
+                     "m5_date": (self.day - timedelta(days=2)).isoformat(),
+                     "start_time": "2026-12-12T15:10:00+00:00", "end_time": None,
+                     "duration_seconds": 362.0, "failed_tasks": None})
+        return [r for r in rows if not dag_id or r["dag_id"] == dag_id]
 
     # --- Day 3 ------------------------------------------------------------------
     def model_evaluations(self, limit=4):
@@ -205,10 +230,10 @@ class FakeInventoryData:
         if item_id:
             ev = ev[ev["item_id"] == item_id]
         stores = (ev.groupby("store_id").agg(units=("units", "sum"), transactions=("event_id", "count"),
-                                             revenue=("revenue", "sum"), last_sale_ts=("event_ts", "max"))
+                                             revenue=("revenue", "sum"), last_sale_local=("event_ts", "max"))
                   .reset_index())
         items = (ev.groupby(["store_id", "item_id"]).agg(units=("units", "sum"), transactions=("event_id", "count"),
-                                                         revenue=("revenue", "sum"), last_sale_ts=("event_ts", "max"))
+                                                         revenue=("revenue", "sum"), last_sale_local=("event_ts", "max"))
                  .reset_index().sort_values("units", ascending=False).head(limit))
         return {"sale_date": live_day.isoformat(), "stores": records(stores), "items": records(items)}
 

@@ -79,6 +79,7 @@ def simulate_day(
     scenario: str = "normal",
     trust_overdue: bool = False,
     suppliers: dict | None = None,
+    gap_rule: bool = False,
 ) -> dict[str, pd.DataFrame]:
     """Advance the simulated inventory by one day and decide tomorrow's orders.
 
@@ -96,6 +97,10 @@ def simulate_day(
     suppliers:        optional supplier settings to use instead of the
                       defaults the DQN was trained with (lead time and
                       reliability are DQN inputs; see policy.recommend)
+    gap_rule:         bridge an empty shelf with a small domestic order when
+                      the next delivery is further away than a domestic lead
+                      time (see policy.recommend). Off by default; measured
+                      with scripts/compare_guard.py.
 
     Returns three DataFrames, all for as_of_date d:
       positions        one row per series: stock movements and closing state
@@ -157,10 +162,15 @@ def simulate_day(
             if o["expected_arrival_date"] <= d + timedelta(days=window)
             and (trust_overdue or o["expected_arrival_date"] > d)
         ))
+        # Days until the next delivery we can count on (same trust rule as above).
+        upcoming = [(o["expected_arrival_date"] - d).days for o in open_rows
+                    if trust_overdue or o["expected_arrival_date"] > d]
+        next_arrival = float(max(min(upcoming), 1)) if upcoming else None
         forecast_28d = fc[key]
         rec = recommend(network, on_hand_end, pipeline, forecast_28d, days_elapsed=0,
                         scenario=scenario, arriving_within_window=arriving,
-                        max_cover_days=MAX_COVER_DAYS, suppliers=suppliers)
+                        max_cover_days=MAX_COVER_DAYS, suppliers=suppliers,
+                        days_to_next_arrival=next_arrival, gap_rule=gap_rule)
 
         # 6. Place the order (the simulation auto-approves the recommendation).
         if rec.order_units > 0:

@@ -3,7 +3,8 @@
     python scripts/compare_guard.py --project inventory-agent-sai-2026 --days 14
 
 Reads actual sales and the stored 28-day forecasts from BigQuery for the last
-N simulated days, replays them twice (trusting late orders vs not), prints
+N simulated days, replays them under each rule variant (trusting late orders
+or not; with or without the Day 4 gap rule), prints
 the comparison and, with --write-bq, stores it in <env>_ops.policy_experiments.
 """
 
@@ -57,13 +58,14 @@ def main() -> None:
     result = compare(days, demand, forecasts, seed, QNetwork(), {
         "trust_overdue (before)": {"trust_overdue": True},
         "distrust_overdue (after)": {"trust_overdue": False},
+        "distrust_overdue + gap_rule": {"trust_overdue": False, "gap_rule": True},
     })
     pd.set_option("display.width", 160)
     print(f"\nReplayed {len(days)} days ({start} .. {last}), {sales.store_id.nunique()} stores\n")
     print(result.to_string(index=False))
 
     if args.write_bq:
-        result.insert(0, "experiment_id", f"overdue-guard-{uuid.uuid4().hex[:8]}")
+        result.insert(0, "experiment_id", f"guard-rules-{uuid.uuid4().hex[:8]}")
         result.insert(1, "run_at", datetime.now(timezone.utc))
         result["start_date"], result["end_date"] = start, last
         wh.append(result, "ops", "policy_experiments")

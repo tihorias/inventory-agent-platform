@@ -44,6 +44,7 @@ STORE_RE = re.compile(r"^[A-Z]{2}_\d$")                 # e.g. CA_1
 ITEM_RE = re.compile(r"^[A-Z]+_\d_\d{3}$")              # e.g. FOODS_3_090
 MAX_COVER_DAYS = 28
 TRUST_OVERDUE = os.environ.get("TRUST_OVERDUE_ORDERS", "false").lower() == "true"
+GAP_RULE = os.environ.get("GAP_RULE", "false").lower() == "true"  # see policy.recommend
 MODELS_BUCKET = os.environ.get("MODELS_BUCKET", "")
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True,
@@ -263,10 +264,13 @@ def recommend_reorder(store_id: str, item_id: str, scenario: str = "normal",
         if date.fromisoformat(o["expected_arrival_date"]) <= window_end
         and (TRUST_OVERDUE or date.fromisoformat(o["expected_arrival_date"]) > day)))
     forecast_28d = [r["forecast_units"] for r in fc]
+    upcoming = [(date.fromisoformat(o["expected_arrival_date"]) - day).days for o in orders
+                if TRUST_OVERDUE or date.fromisoformat(o["expected_arrival_date"]) > day]
+    next_arrival = float(max(min(upcoming), 1)) if upcoming else None
 
     rec = recommend(network(), on_hand, pipeline, forecast_28d, days_elapsed=0,
                     scenario=scenario, arriving_within_window=arriving,
-                    max_cover_days=MAX_COVER_DAYS)
+                    max_cover_days=MAX_COVER_DAYS, days_to_next_arrival=next_arrival, gap_rule=GAP_RULE)
     stored = data.stored_recommendation(store, item, day)
     avg = sum(forecast_28d) / len(forecast_28d)
     return {
@@ -274,7 +278,7 @@ def recommend_reorder(store_id: str, item_id: str, scenario: str = "normal",
         "store_id": store, "item_id": item, "scenario": scenario,
         "inputs": {
             "on_hand": on_hand, "on_order": pipeline, "arriving_within_guard_window": arriving,
-            "overdue_on_order": overdue,
+            "overdue_on_order": overdue, "days_to_next_delivery": next_arrival,
             "avg_daily_forecast": round(avg, 2),
             "days_of_cover": round(on_hand / avg, 1) if avg > 0 else None,
             "what_if": on_hand_override is not None,
@@ -296,7 +300,12 @@ def recommend_reorder(store_id: str, item_id: str, scenario: str = "normal",
 def list_reorder_alerts(store_id: str | None = None, limit: int = 10) -> dict:
     """Items that need attention today: stockouts first, then the lowest days of
     cover, with the policy's order for each. Also returns a count of decisions
-    by action. Use for "what should I worry about?" or "what are we ordering?"."""
+    by action. Use for "what should I worry about?" or "what are we ordering?".
+
+    Per item: network_action (what the DQN wanted), guard_changed /
+    overstock_rule (which rule changed it) with guard_reasons, overdue_units
+    (on order but past their expected date) and next_expected_arrival. Explain
+    a decision only with these fields; don't guess why."""
     data = get_data()
     day = _decision_day(data)
     store = _store(store_id, required=False)
@@ -387,6 +396,30 @@ def get_model_status() -> dict:
 
 
 @mcp.tool(annotations=READ_ONLY)
+def get_pipeline_runs(days: int = 7, dag_id: str | None = None) -> dict:
+    """Airflow run history: which pipeline runs succeeded or failed in the
+    last `days` days (default 7), how long they took, which M5 business day
+    they processed and which tasks failed. dag_id filters to one pipeline:
+    daily_batch_pipeline, inventory_agent_pipeline, model_monitoring,
+    demand_model_training or history_backfill. Use for "did anything fail
+    this week?" or "how long does the daily batch take?"."""
+    runs = get_data().pipeline_runs(_clamp(days, 1, 60), dag_id or None)
+    if runs is None:
+        return {"runs": [], "note": "No run history recorded yet."}
+    summary: dict = {}
+    for r in runs:
+        s = summary.setdefault(r["dag_id"], {"runs": 0, "failed": 0, "avg_minutes": 0.0})
+        s["runs"] += 1
+        s["failed"] += r["state"] == "failed"
+        s["avg_minutes"] += (r.get("duration_seconds") or 0) / 60
+    for s in summary.values():
+        s["avg_minutes"] = round(s["avg_minutes"] / max(s["runs"], 1), 1)
+    return {"days": days, "summary": summary, "failed_runs": [r for r in runs if r["state"] == "failed"],
+            "runs": runs[:40],
+            "note": "A failed run followed by a successful manual run of the same day means it was fixed."}
+
+
+@mcp.tool(annotations=READ_ONLY)
 def get_live_sales(store_id: str | None = None, item_id: str | None = None, limit: int = 10) -> dict:
     """Today's sales so far from the live point-of-sale stream (Pub/Sub ->
     BigQuery, duplicates removed), before the nightly batch has loaded the
@@ -395,6 +428,8 @@ def get_live_sales(store_id: str | None = None, item_id: str | None = None, limi
     store = _store(store_id, required=False)
     item = _item(item_id) if item_id else None
     out = get_data().live_sales(store, item, _clamp(limit, 1, 50))
+    out["time_note"] = ("last_sale_local is the store's local clock time (not UTC); "
+                        "last_received_at is when Pub/Sub received the event (UTC).")
     if not out["sale_date"]:
         out["note"] = "No live stream data yet: the POS simulator hasn't run today."
     return out

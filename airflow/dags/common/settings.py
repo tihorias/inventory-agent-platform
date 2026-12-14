@@ -116,6 +116,7 @@ def ml_config() -> dict:
         "region": REGION,
         "serving_image": SERVING_IMAGE_URI,
         "trust_overdue": os.environ.get("TRUST_OVERDUE_ORDERS", "false").lower() == "true",
+        "gap_rule": os.environ.get("GAP_RULE", "false").lower() == "true",
         "mcp_server_url": MCP_SERVER_URL,
         "gemini_model": GEMINI_MODEL,
         "vertex_location": VERTEX_LOCATION,

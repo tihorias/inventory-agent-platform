@@ -1,0 +1,136 @@
+# CI/CD for the inventory agent platform.
+#
+#   every push / pull request:  lint + unit tests, DAG checks, Spark tests
+#   then:                       agent evals with live Gemini (the quality gate)
+#   push to main, all green:    build + deploy the MCP server and the dashboard
+#
+# Google Cloud access uses Workload Identity Federation: GitHub proves who it
+# is with a short-lived OIDC token, Google swaps it for a token of the
+# github-deployer service account. No service-account key is stored anywhere.
+#
+# Repo settings -> Secrets and variables -> Actions -> Variables (not secrets;
+# none of these are sensitive). `terraform output github_actions` prints them:
+#   GCP_PROJECT_ID, GCP_REGION, WIF_PROVIDER, DEPLOYER_SA
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r agent/requirements.txt -r dashboard/requirements.txt pytest pytest-asyncio pyflakes
+      - run: python -m pyflakes ml mcp_server agent dashboard streaming scripts serving spark tests airflow
+      - name: Unit tests (ML, MCP tools, agent graph, eval checks, streaming, dashboard)
+        run: PYTHONPATH=.:agent python -m pytest tests/ml tests/mcp tests/agent tests/test_streaming_events.py tests/dashboard -q
+
+  dags:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install Airflow 3.3.2 with its constraints (same as the Docker image)
+        run: |
+          pip install "apache-airflow==3.3.2" -r airflow/requirements.txt \
+            --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-3.3.2/constraints-3.12.txt"
+      - name: DAG integrity, replay cursor, run-history listener
+        env:
+          AIRFLOW_HOME: /tmp/airflow
+          AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+          AIRFLOW_DAGS_DIR: airflow/dags
+          PYTHONPATH: airflow/dags
+        run: |
+          export ML_PYTHON=$(which python) MLOPS_PYTHON=$(which python)
+          python -m pytest tests/test_dag_integrity.py tests/test_replay.py tests/test_run_history.py -q
+
+  spark:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install "pyspark==4.0.*" pandas pyarrow pytest
+      - run: PYSPARK_PYTHON=$(which python) python -m pytest tests/spark -q
+
+  evals:
+    # Live Gemini costs a little per run (about $0.30-0.50), so only when the
+    # cheaper checks pass, and only where the Google Cloud variables are set.
+    needs: [unit, dags]
+    if: ${{ vars.WIF_PROVIDER != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write   # lets the job ask GitHub for the OIDC token WIF needs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r agent/requirements.txt
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.DEPLOYER_SA }}
+      - name: Agent evals (fake data, live Gemini) - fails under 85% or on any safety case
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          MCP_SERVER_URL: fake
+        working-directory: agent
+        run: PYTHONPATH=../ml:..:. python -m evals.run_evals
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-report
+          path: agent/eval_report.json
+
+  deploy:
+    needs: [unit, dags, spark, evals]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.WIF_PROVIDER != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.DEPLOYER_SA }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - uses: docker/setup-buildx-action@v3
+      - run: gcloud auth configure-docker ${{ vars.GCP_REGION }}-docker.pkg.dev --quiet
+      - name: Same Makefile targets as on the laptop
+        run: |
+          cat > .env <<ENV
+          GCP_PROJECT_ID=${{ vars.GCP_PROJECT_ID }}
+          GCP_REGION=${{ vars.GCP_REGION }}
+          PIPELINE_ENV=dev
+          BQ_LOCATION=US
+          ENV
+          make mcp-deploy dashboard-deploy
