@@ -60,6 +60,9 @@ jobs:
           PYTHONPATH: airflow/dags
         run: |
           export ML_PYTHON=$(which python) MLOPS_PYTHON=$(which python)
+          # Some checks read the DAG table, so create Airflow's metadata DB
+          # first (SQLite in AIRFLOW_HOME; the Docker setup does this at start).
+          airflow db migrate
           python -m pytest tests/test_dag_integrity.py tests/test_replay.py tests/test_run_history.py -q
 
   spark:
