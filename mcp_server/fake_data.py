@@ -19,7 +19,11 @@ from inventory_ml.policy import QNetwork
 
 from .data import records
 
-STORES = ["CA_1", "CA_2"]
+# Same 4 stores as the real M5 slice: the agent's system prompt says CA_1..CA_4,
+# so a smaller fake world made correct answers look like hallucinations to the
+# eval judge (which only sees tool outputs). CA_1/CA_2 come first, so their
+# random data is unchanged.
+STORES = ["CA_1", "CA_2", "CA_3", "CA_4"]
 ITEMS = {"FOODS_3_090": 25.0, "FOODS_3_586": 9.0, "FOODS_1_218": 0.6}  # mean daily demand
 START = date(2016, 1, 1)
 DAYS = 70
