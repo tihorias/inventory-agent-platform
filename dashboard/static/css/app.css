@@ -451,3 +451,7 @@ td.stale { color: #8a4a00; font-weight: 600; }
 /* The logo is a link home: keep the text styling, show a pointer */
 .brand { color: inherit; text-decoration: none; cursor: pointer; }
 .brand:hover .brand-title { color: var(--blue); }
+/* GitHub link in the header, styled like the status pills */
+.pill-link { color: inherit; text-decoration: none; gap: 6px; }
+.pill-link svg { width: 14px; height: 14px; fill: currentColor; }
+.pill-link:hover { color: var(--blue); }
