@@ -188,9 +188,20 @@ dashboard-deploy: ## Build + push the dashboard image, deploy it to Cloud Run (p
 	docker buildx build --platform linux/amd64 -f dashboard/Dockerfile -t $(DASH_IMAGE) --push .
 	gcloud run deploy $(DASH_SERVICE) --image $(DASH_IMAGE) --region $(GCP_REGION) \
 	  --service-account dashboard@$(GCP_PROJECT_ID).iam.gserviceaccount.com \
-	  --allow-unauthenticated --memory 1Gi --cpu 1 --min-instances 0 --max-instances 2 --concurrency 20 --timeout 120 \
+	  --allow-unauthenticated --cpu-boost --memory 1Gi --cpu 1 --min-instances 0 --max-instances 2 --concurrency 20 --timeout 120 \
 	  --set-env-vars GCP_PROJECT_ID=$(GCP_PROJECT_ID),PIPELINE_ENV=$(PIPELINE_ENV),BQ_LOCATION=$(BQ_LOCATION),DEMO_VIDEO_URL=$(DEMO_VIDEO_URL),MCP_SERVER_URL=$$(gcloud run services describe $(MCP_SERVICE) --region $(GCP_REGION) --format='value(status.url)')/mcp
 	@echo "Dashboard: $$(gcloud run services describe $(DASH_SERVICE) --region $(GCP_REGION) --format='value(status.url)')"
+
+keep-warm: ## Ping the dashboard every 10 min, 8 a.m.-midnight Toronto: no cold start or slow first load (~free)
+	gcloud services enable cloudscheduler.googleapis.com
+	url=$$(gcloud run services describe $(DASH_SERVICE) --region $(GCP_REGION) --format='value(status.url)'); \
+	if gcloud scheduler jobs describe dashboard-keep-warm --location $(GCP_REGION) >/dev/null 2>&1; then verb=update; else verb=create; fi; \
+	gcloud scheduler jobs $$verb http dashboard-keep-warm --location $(GCP_REGION) \
+	  --schedule "*/10 8-23 * * *" --time-zone "America/Toronto" \
+	  --uri "$$url/api/warm" --http-method GET --attempt-deadline 180s
+
+keep-warm-off: ## Stop the keep-warm pings
+	gcloud scheduler jobs delete dashboard-keep-warm --location $(GCP_REGION) --quiet
 
 firebase-deploy: ## Put Firebase Hosting in front of the dashboard (SITE=my-name for my-name.web.app)
 	cd dashboard/firebase && printf '{\n  "projects": {\n    "default": "%s"\n  }\n}\n' "$(GCP_PROJECT_ID)" > .firebaserc && \

@@ -234,3 +234,10 @@ def test_spark_cost_estimate():
 
     assert data.spark_cost(3600) == 0.72      # 1 hour x 12 DCU x $0.06
     assert data.spark_cost(0) == 0
+
+
+def test_warm_fills_the_cache(client):
+    r = client.get("/api/warm")
+    assert r.status_code == 200 and r.get_json()["status"] == "ok"
+    # Pages still answer normally afterwards.
+    assert client.get("/api/overview").status_code == 200

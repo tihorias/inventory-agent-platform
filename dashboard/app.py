@@ -22,6 +22,7 @@ import asyncio
 import gzip
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from flask import Flask, jsonify, render_template, request
 
@@ -106,6 +107,24 @@ def index():
 @app.get("/health")  # not /healthz: Cloud Run reserves some paths ending in "z"
 def health():
     return {"status": "ok"}
+
+
+@app.get("/api/warm")
+def api_warm():
+    """Fill the cache for every page's first view (called every 10 minutes by Cloud Scheduler).
+
+    Cached results are reused, so a ping within the cache window costs no
+    BigQuery at all; when they've expired, this request pays the slow queries
+    instead of a visitor. The work happens INSIDE the request on purpose: Cloud
+    Run only gives CPU while a request is open, so a background thread would stall.
+    """
+    started = time.time()
+    stores = data.meta()["stores"]
+    calls = [data.overview, data.models, lambda: data.runs(14), lambda: data.engineering(30)]
+    calls += [(lambda s=s: data.items(s)) for s in stores]
+    with ThreadPoolExecutor(max_workers=6) as pool:  # the queries wait on BigQuery, not CPU
+        list(pool.map(lambda f: f(), calls))
+    return {"status": "ok", "seconds": round(time.time() - started, 2)}
 
 
 # ---------------------------------------------------------------------- data API

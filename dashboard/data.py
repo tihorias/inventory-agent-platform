@@ -25,7 +25,9 @@ from datetime import date, datetime
 from decimal import Decimal
 from functools import wraps
 
-CACHE_SECONDS = int(os.environ.get("DASHBOARD_CACHE_SECONDS", 600))
+# The warehouse changes once per simulated day, so an hour is fresh enough;
+# /api/warm (Cloud Scheduler, every 10 min) refreshes it before a visitor has to.
+CACHE_SECONDS = int(os.environ.get("DASHBOARD_CACHE_SECONDS", 3600))
 
 ACTION_LABELS = ["Do nothing", "Small domestic order", "Medium domestic order", "Large domestic order",
                  "Small offshore order", "Medium offshore order", "Large offshore order"]
